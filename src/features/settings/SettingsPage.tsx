@@ -1,0 +1,316 @@
+import React, { useEffect, useState } from "react";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import {
+  CheckCircle2,
+  Database,
+  Download,
+  FolderOpen,
+  KeyRound,
+  Palette,
+  Save,
+  Shield,
+  Sparkles,
+} from "lucide-react";
+import { api } from "@/services/api";
+import { useAppStore } from "@/stores/useAppStore";
+import { Badge, Button, Card, Input, Select } from "@/components/ui/Primitives";
+import { downloadJson } from "@/utils/format";
+
+const PROVIDER_DEFAULTS: Record<string, { model: string; baseUrl: string }> = {
+  openai: { model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1" },
+  anthropic: { model: "claude-3-5-sonnet-latest", baseUrl: "https://api.anthropic.com/v1" },
+  gemini: { model: "gemini-2.5-flash", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+  openai_compatible: { model: "llama3.1", baseUrl: "http://localhost:11434/v1" },
+};
+
+export const SettingsPage: React.FC = () => {
+  const { settings, setSettings, addToast } = useAppStore();
+  const [form, setForm] = useState(settings);
+  const [apiKeyInput, setApiKeyInput] = useState("");
+  const [hasKey, setHasKey] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setForm(settings);
+  }, [settings]);
+
+  useEffect(() => {
+    api
+      .checkAiApiKey(form.ai_provider)
+      .then(setHasKey)
+      .catch(() => setHasKey(false));
+  }, [form.ai_provider]);
+
+  const handleBrowseWorkspace = async () => {
+    try {
+      const selected = await open({ directory: true, multiple: false, title: "Select Projects Workspace Root" });
+      if (typeof selected === "string" && selected.length > 0) {
+        setForm((f) => ({ ...f, workspace_root: selected }));
+      }
+    } catch (err) {
+      addToast({ type: "error", title: "Folder picker unavailable", description: String(err) });
+    }
+  };
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      await api.updateAppSettings({
+        theme: form.theme,
+        default_currency: form.default_currency,
+        workspace_root: form.workspace_root,
+        ai_provider: form.ai_provider,
+        ai_model: form.ai_model,
+        ai_base_url: form.ai_base_url,
+        confirm_before_external_ai: String(form.confirm_before_external_ai),
+        sidebar_collapsed: String(form.sidebar_collapsed),
+      });
+      if (apiKeyInput.trim()) {
+        await api.setAiApiKey(form.ai_provider, apiKeyInput.trim());
+        setApiKeyInput("");
+        setHasKey(true);
+      }
+      setSettings(form);
+      addToast({ type: "success", title: "Settings saved" });
+    } catch (err) {
+      addToast({ type: "error", title: "Failed to save settings", description: String(err) });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleClearKey = async () => {
+    try {
+      await api.setAiApiKey(form.ai_provider, "");
+      setHasKey(false);
+      addToast({ type: "info", title: `Removed stored API key for ${form.ai_provider}` });
+    } catch (err) {
+      addToast({ type: "error", title: "Failed to clear API key", description: String(err) });
+    }
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    try {
+      if (apiKeyInput.trim()) {
+        await api.setAiApiKey(form.ai_provider, apiKeyInput.trim());
+        setApiKeyInput("");
+        setHasKey(true);
+      }
+      const msg = await api.testAiConnection(form.ai_provider, form.ai_model, form.ai_base_url);
+      addToast({ type: "success", title: "AI Connection Verified", description: msg });
+    } catch (err) {
+      addToast({ type: "error", title: "AI Connection Failed", description: String(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleBackupDb = async () => {
+    try {
+      const dest = await save({
+        title: "Save SQLite Database Backup",
+        defaultPath: `rexx_os_backup_${new Date().toISOString().slice(0, 10)}.db`,
+        filters: [{ name: "SQLite Database", extensions: ["db"] }],
+      });
+      if (dest) {
+        await api.backupDatabase(dest);
+        addToast({ type: "success", title: "Database backup saved", description: dest });
+      }
+    } catch (err) {
+      addToast({ type: "error", title: "Backup failed", description: String(err) });
+    }
+  };
+
+  const handleExportJson = async () => {
+    try {
+      const raw = await api.exportAllData();
+      downloadJson(`rexx_os_export_${new Date().toISOString().slice(0, 10)}.json`, JSON.parse(raw));
+      addToast({ type: "success", title: "Exported application data JSON" });
+    } catch (err) {
+      addToast({ type: "error", title: "Export failed", description: String(err) });
+    }
+  };
+
+  return (
+    <div className="p-6 max-w-4xl mx-auto space-y-5">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-lg font-semibold text-[var(--text)]">Settings</h1>
+          <p className="text-xs text-[var(--text-muted)]">
+            Configure workspace paths, AI provider credentials, theme, and local backups
+          </p>
+        </div>
+        <Button onClick={handleSave} disabled={saving}>
+          <Save className="w-3.5 h-3.5" />
+          {saving ? "Saving..." : "Save Settings"}
+        </Button>
+      </div>
+
+      {/* General & Workspace */}
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <Palette className="w-3.5 h-3.5" />
+          General & Workspace
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-xs font-medium mb-1.5">Theme</label>
+            <Select
+              value={form.theme}
+              onChange={(e) => setForm({ ...form, theme: e.target.value as "dark" | "light" })}
+            >
+              <option value="dark">Dark (Workstation)</option>
+              <option value="light">Light (Clean)</option>
+            </Select>
+          </div>
+          <div>
+            <label className="block text-xs font-medium mb-1.5">Default Currency</label>
+            <Select
+              value={form.default_currency}
+              onChange={(e) => setForm({ ...form, default_currency: e.target.value })}
+            >
+              <option value="INR">INR (₹)</option>
+              <option value="USD">USD ($)</option>
+              <option value="EUR">EUR (€)</option>
+              <option value="GBP">GBP (£)</option>
+            </Select>
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium mb-1.5">Approved Workspace Root Directory</label>
+          <div className="flex gap-2">
+            <Input
+              value={form.workspace_root}
+              onChange={(e) => setForm({ ...form, workspace_root: e.target.value })}
+              placeholder="e.g. D:/Freelance/Projects"
+            />
+            <Button variant="secondary" onClick={handleBrowseWorkspace}>
+              <FolderOpen className="w-3.5 h-3.5" />
+              Browse
+            </Button>
+          </div>
+          <p className="text-[11px] text-[var(--text-muted)] mt-1">
+            Filesystem operations are strictly sandboxed inside this directory.
+          </p>
+        </div>
+      </Card>
+
+      {/* AI Provider Configuration */}
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Sparkles className="w-3.5 h-3.5" />
+            AI Provider Configuration
+          </div>
+          <Badge variant={hasKey ? "success" : "warning"}>
+            {hasKey ? "API Key Stored in OS Keyring" : "No API Key Configured"}
+          </Badge>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-xs font-medium mb-1.5">Provider</label>
+            <Select
+              value={form.ai_provider}
+              onChange={(e) => {
+                const p = e.target.value as typeof form.ai_provider;
+                const def = PROVIDER_DEFAULTS[p];
+                setForm({
+                  ...form,
+                  ai_provider: p,
+                  ai_model: def.model,
+                  ai_base_url: def.baseUrl,
+                });
+              }}
+            >
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="openai_compatible">OpenAI-Compatible / Ollama</option>
+            </Select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1.5">Model</label>
+            <Input
+              value={form.ai_model}
+              onChange={(e) => setForm({ ...form, ai_model: e.target.value })}
+              placeholder="gpt-4o-mini"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium mb-1.5">Base URL</label>
+            <Input
+              value={form.ai_base_url}
+              onChange={(e) => setForm({ ...form, ai_base_url: e.target.value })}
+              placeholder="https://api.openai.com/v1"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="block text-xs font-medium mb-1.5">
+            API Key (stored in Windows Credential Manager, never in frontend or SQLite)
+          </label>
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <KeyRound className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                type="password"
+                className="pl-8"
+                value={apiKeyInput}
+                onChange={(e) => setApiKeyInput(e.target.value)}
+                placeholder={hasKey ? "•••••••••••••••• (enter new key to replace)" : "Paste your API key"}
+              />
+            </div>
+            <Button variant="secondary" onClick={handleTestConnection} disabled={testing}>
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              {testing ? "Testing..." : "Test Connection"}
+            </Button>
+            {hasKey && (
+              <Button variant="outline" onClick={handleClearKey}>
+                Clear Key
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <label className="flex items-center gap-2 text-xs text-[var(--text)] cursor-pointer pt-1">
+          <input
+            type="checkbox"
+            checked={form.confirm_before_external_ai}
+            onChange={(e) => setForm({ ...form, confirm_before_external_ai: e.target.checked })}
+          />
+          <Shield className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+          Require explicit confirmation before sending project context to external AI providers
+        </label>
+      </Card>
+
+      {/* Backup & Export */}
+      <Card className="p-5 space-y-3">
+        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <Database className="w-3.5 h-3.5" />
+          Data & Local Backup
+        </div>
+        <p className="text-xs text-[var(--text-muted)]">
+          All projects, clients, tasks, forms, and financial records are stored locally in SQLite.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <Button variant="secondary" onClick={handleBackupDb}>
+            <Database className="w-3.5 h-3.5" />
+            Backup SQLite Database (.db)
+          </Button>
+          <Button variant="outline" onClick={handleExportJson}>
+            <Download className="w-3.5 h-3.5" />
+            Export All Data (JSON)
+          </Button>
+        </div>
+      </Card>
+    </div>
+  );
+};
