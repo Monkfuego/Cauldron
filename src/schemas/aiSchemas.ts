@@ -96,7 +96,7 @@ export const FormFieldSchemaZod = z.object({
     "email",
     "url",
     "select",
-    "multi-select",
+    "multiselect",
     "checkbox",
     "radio",
     "date",
@@ -104,12 +104,13 @@ export const FormFieldSchemaZod = z.object({
   ]),
   required: z.boolean().default(false),
   placeholder: z.string().optional(),
-  helpText: z.string().optional(),
+  help_text: z.string().optional(),
   options: z.array(z.string()).optional(),
-  conditional: z
+  condition: z
     .object({
-      dependsOnKey: z.string(),
-      equalsValue: z.string(),
+      field_key: z.string(),
+      operator: z.enum(["equals", "not_equals", "contains"]).default("equals"),
+      value: z.string(),
     })
     .optional(),
 });

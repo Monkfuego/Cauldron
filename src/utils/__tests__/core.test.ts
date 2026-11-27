@@ -16,7 +16,7 @@ describe("DynamicFormRenderer logic", () => {
         label: "Domain URL",
         type: "url",
         required: true,
-        conditional: { dependsOnKey: "has_domain", equalsValue: "Yes" },
+        condition: { field_key: "has_domain", operator: "equals", value: "Yes" },
       },
     ],
   };

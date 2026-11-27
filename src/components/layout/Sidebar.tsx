@@ -1,6 +1,7 @@
 import React from "react";
 import {
   BookOpen,
+  BrainCircuit,
   Briefcase,
   ChevronLeft,
   ChevronRight,
@@ -23,6 +24,7 @@ const NAV_ITEMS: { id: AppRoute; label: string; icon: React.ReactNode; badge?: s
   { id: "forms", label: "Intake Forms", icon: <ClipboardList className="w-4 h-4" /> },
   { id: "clients", label: "Clients", icon: <Users className="w-4 h-4" /> },
   { id: "finance", label: "Finance", icon: <IndianRupee className="w-4 h-4" /> },
+  { id: "ml_lab", label: "ML & ETL Lab", icon: <BrainCircuit className="w-4 h-4" /> },
   { id: "settings", label: "Settings", icon: <Settings className="w-4 h-4" /> },
 ];
 

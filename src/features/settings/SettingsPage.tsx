@@ -2,16 +2,19 @@ import React, { useEffect, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
+  Cloud,
   Database,
   Download,
   FolderOpen,
   KeyRound,
   Palette,
+  RefreshCw,
   Save,
   Shield,
   Sparkles,
 } from "lucide-react";
 import { api } from "@/services/api";
+import { CLOUD_PROVIDER_SPECS } from "@/services/integrations/cloudProviders";
 import { useAppStore } from "@/stores/useAppStore";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/Primitives";
 import { downloadJson } from "@/utils/format";
@@ -30,6 +33,24 @@ export const SettingsPage: React.FC = () => {
   const [hasKey, setHasKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
+  const [checkingCli, setCheckingCli] = useState(false);
+
+  const refreshCliStatus = async () => {
+    setCheckingCli(true);
+    try {
+      const res = await api.checkCloudCliStatus();
+      setCliStatus(res);
+    } catch {
+      // Ignore if outside Tauri
+    } finally {
+      setCheckingCli(false);
+    }
+  };
+
+  useEffect(() => {
+    refreshCliStatus();
+  }, []);
 
   useEffect(() => {
     setForm(settings);
@@ -289,6 +310,97 @@ export const SettingsPage: React.FC = () => {
           <Shield className="w-3.5 h-3.5 text-[var(--text-muted)]" />
           Require explicit confirmation before sending project context to external AI providers
         </label>
+      </Card>
+
+      {/* Cloud & Tool Integrations (GCP, Oracle OCI, Git) */}
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Cloud className="w-3.5 h-3.5" />
+            Cloud & Tool Integrations (GCP · Oracle OCI · Git)
+          </div>
+          <Button size="sm" variant="outline" onClick={refreshCliStatus} disabled={checkingCli}>
+            <RefreshCw className="w-3 h-3" />
+            Re-check CLIs
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {CLOUD_PROVIDER_SPECS.map((spec) => {
+            const st = cliStatus[spec.cliBinary];
+            return (
+              <div key={spec.id} className="p-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">{spec.name}</span>
+                  <Badge variant={st?.installed ? "success" : "muted"}>
+                    {st?.installed ? "CLI Ready" : "Not Installed"}
+                  </Badge>
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)] font-mono truncate">
+                  {st?.version ?? `Checking ${spec.cliBinary}...`}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  Auth: <code className="text-[var(--text)]">{spec.authCommand}</code>
+                </div>
+                <div className="pt-1 border-t border-[var(--border)] space-y-1">
+                  {spec.services.slice(0, 3).map((srv) => (
+                    <div key={srv.name} className="text-[11px]">
+                      <span className="font-medium text-[var(--text)]">{srv.name}</span>:{" "}
+                      <span className="text-[var(--text-muted)]">{srv.useCase}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+
+      {/* Cloud & Developer Integrations (GCP, Oracle Cloud / OCI, Git) */}
+      <Card className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <Cloud className="w-3.5 h-3.5" />
+            Cloud & Developer Integrations (GCP, Oracle OCI, Git)
+          </div>
+          <Button size="sm" variant="outline" onClick={refreshCliStatus} disabled={checkingCli}>
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingCli ? "animate-spin" : ""}`} />
+            Re-check CLIs
+          </Button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {CLOUD_PROVIDER_SPECS.map((spec) => {
+            const st = cliStatus[spec.cliBinary];
+            return (
+              <div
+                key={spec.id}
+                className="p-3.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] space-y-2 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold">{spec.name}</span>
+                  <Badge variant={st?.installed ? "success" : "muted"}>
+                    {st?.installed ? "CLI Ready" : "Not Installed"}
+                  </Badge>
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)] truncate">
+                  {spec.cliBinary}: {st?.version ?? "Checking..."}
+                </div>
+                <div className="text-[11px] font-mono bg-[var(--surface)] p-1.5 rounded border border-[var(--border)] truncate">
+                  {spec.authCommand}
+                </div>
+                <div className="space-y-1 pt-1">
+                  {spec.services.slice(0, 3).map((srv) => (
+                    <div key={srv.name} className="text-[11px]">
+                      <span className="font-medium text-[var(--text)]">{srv.name}</span>
+                      <span className="text-[var(--text-muted)]"> — {srv.useCase}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       </Card>
 
       {/* Backup & Export */}

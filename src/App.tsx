@@ -13,6 +13,7 @@ import { PlaybooksPage } from "@/features/playbooks/PlaybooksPage";
 import { FormsPage } from "@/features/forms/FormsPage";
 import { ClientsPage } from "@/features/clients/ClientsPage";
 import { FinancePage } from "@/features/finance/FinancePage";
+import { MlLabPage } from "@/features/ml/MlLabPage";
 import { SettingsPage } from "@/features/settings/SettingsPage";
 
 export const App: React.FC = () => {
@@ -70,6 +71,8 @@ export const App: React.FC = () => {
         return <ClientsPage />;
       case "finance":
         return <FinancePage />;
+      case "ml_lab":
+        return <MlLabPage />;
       case "settings":
         return <SettingsPage />;
       default:

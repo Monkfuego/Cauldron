@@ -1,4 +1,4 @@
-use crate::database::models::{ActivityLog, DashboardStats, Project, StatusCount};
+use crate::database::models::{ActivityLog, DashboardStats, StatusCount};
 use crate::database::DbState;
 use rusqlite::params;
 use std::collections::HashMap;

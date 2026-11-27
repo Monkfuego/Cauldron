@@ -102,6 +102,7 @@ pub fn run() {
             commands::ai_fs_commands::create_project_workspace_cmd,
             commands::ai_fs_commands::list_project_files_cmd,
             commands::ai_fs_commands::open_project_folder,
+            commands::ai_fs_commands::check_cloud_cli_status,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Rexx OS");

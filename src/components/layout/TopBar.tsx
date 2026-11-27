@@ -13,6 +13,7 @@ const ROUTE_LABELS: Record<string, string> = {
   forms: "Dynamic Intake Forms",
   clients: "Clients CRM",
   finance: "Finance & Earnings",
+  ml_lab: "ML Lab, ETL & Formats Bench",
   settings: "Settings",
 };
 

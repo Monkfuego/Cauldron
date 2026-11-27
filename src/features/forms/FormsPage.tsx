@@ -29,7 +29,7 @@ const DEFAULT_FORM_SCHEMA: DynamicFormSchema = {
       type: "text",
       required: false,
       placeholder: "e.g. GoDaddy, Cloudflare",
-      conditional: { dependsOnKey: "has_domain", equalsValue: "Yes" },
+      condition: { field_key: "has_domain", operator: "equals", value: "Yes" },
     },
     { key: "goals", label: "Primary Project Goals", type: "textarea", required: true },
   ],

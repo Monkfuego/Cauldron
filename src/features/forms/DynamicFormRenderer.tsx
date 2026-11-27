@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from "react";
-import type { DynamicFormSchema, FormFieldSchema } from "@/types";
+import type { DynamicFormField, DynamicFormSchema } from "@/types";
 import { Button, Input, Select, Textarea } from "@/components/ui/Primitives";
 
 interface DynamicFormRendererProps {
@@ -14,16 +14,16 @@ interface DynamicFormRendererProps {
 }
 
 export function isFieldVisible(
-  field: FormFieldSchema,
+  field: DynamicFormField,
   values: Record<string, unknown>
 ): boolean {
-  if (!field.conditional) return true;
-  const { dependsOnKey, equalsValue } = field.conditional;
-  const current = values[dependsOnKey];
-  if (Array.isArray(current)) {
-    return current.includes(equalsValue);
-  }
-  return String(current ?? "") === equalsValue;
+  if (!field.condition) return true;
+  const { field_key, operator, value } = field.condition;
+  const current = values[field_key];
+  const str = Array.isArray(current) ? current.join(",") : String(current ?? "");
+  if (operator === "not_equals") return str !== value;
+  if (operator === "contains") return str.includes(value);
+  return Array.isArray(current) ? current.includes(value) : str === value;
 }
 
 export function validateDynamicForm(
@@ -142,8 +142,8 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
               {field.label}
               {field.required && <span className="text-red-500 ml-1">*</span>}
             </label>
-            {field.helpText && (
-              <p className="text-[11px] text-[var(--text-muted)]">{field.helpText}</p>
+            {field.help_text && (
+              <p className="text-[11px] text-[var(--text-muted)]">{field.help_text}</p>
             )}
 
             {field.type === "textarea" && (
@@ -200,7 +200,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
               </div>
             )}
 
-            {field.type === "multi-select" && (
+            {field.type === "multiselect" && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {(field.options ?? []).map((opt) => {
                   const arr = Array.isArray(val) ? (val as string[]) : [];

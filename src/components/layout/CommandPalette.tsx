@@ -50,7 +50,7 @@ export const CommandPalette: React.FC = () => {
 
   const q = query.trim().toLowerCase();
 
-  const routes: { id: AppRoute; label: string; icon: React.ReactNode }[] = [
+  const allRoutes: { id: AppRoute; label: string; icon: React.ReactNode }[] = [
     { id: "dashboard", label: "Go to Dashboard", icon: <LayoutDashboard className="w-4 h-4" /> },
     { id: "architect", label: "Open AI Project Architect", icon: <Sparkles className="w-4 h-4" /> },
     { id: "projects", label: "View All Projects", icon: <Briefcase className="w-4 h-4" /> },
@@ -58,8 +58,10 @@ export const CommandPalette: React.FC = () => {
     { id: "forms", label: "Dynamic Intake Forms", icon: <ClipboardList className="w-4 h-4" /> },
     { id: "clients", label: "Clients CRM", icon: <Users className="w-4 h-4" /> },
     { id: "finance", label: "Finance & Earnings", icon: <IndianRupee className="w-4 h-4" /> },
+    { id: "ml_lab", label: "ML Lab, ETL & Formats Bench", icon: <Sparkles className="w-4 h-4" /> },
     { id: "settings", label: "Application Settings", icon: <Settings className="w-4 h-4" /> },
-  ].filter((r) => !q || r.label.toLowerCase().includes(q));
+  ];
+  const routes = allRoutes.filter((r) => !q || r.label.toLowerCase().includes(q));
 
   const matchedProjects = projects
     .filter((p) => !q || p.name.toLowerCase().includes(q) || (p.client_name ?? "").toLowerCase().includes(q))

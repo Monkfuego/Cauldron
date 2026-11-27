@@ -305,4 +305,6 @@ export const api = {
   listProjectFiles: (projectFolder: string) =>
     invoke<FileTreeNode[]>("list_project_files_cmd", { projectFolder }),
   openProjectFolder: (folderPath: string) => invoke<void>("open_project_folder", { folderPath }),
+  checkCloudCliStatus: () =>
+    invoke<Record<string, { installed: boolean; version: string }>>("check_cloud_cli_status"),
 };

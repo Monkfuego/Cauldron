@@ -220,3 +220,42 @@ pub fn open_project_folder(app: tauri::AppHandle, folder_path: String) -> Result
         .open_path(&folder_path, None::<&str>)
         .map_err(|e| format!("Failed to open folder: {e}"))
 }
+
+#[derive(Debug, Serialize)]
+pub struct CliToolStatus {
+    pub installed: bool,
+    pub version: String,
+}
+
+#[tauri::command]
+pub fn check_cloud_cli_status() -> std::collections::HashMap<String, CliToolStatus> {
+    let tools = [
+        ("gcloud", "--version"),
+        ("oci", "--version"),
+        ("git", "--version"),
+        ("docker", "--version"),
+    ];
+    let mut map = std::collections::HashMap::new();
+    for (bin, arg) in tools {
+        let status = match std::process::Command::new(bin).arg(arg).output() {
+            Ok(out) if out.status.success() => {
+                let first_line = String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .next()
+                    .unwrap_or("Installed")
+                    .trim()
+                    .to_string();
+                CliToolStatus {
+                    installed: true,
+                    version: first_line,
+                }
+            }
+            _ => CliToolStatus {
+                installed: false,
+                version: "Not found on PATH".to_string(),
+            },
+        };
+        map.insert(bin.to_string(), status);
+    }
+    map
+}

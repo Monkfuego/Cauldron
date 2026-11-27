@@ -11,11 +11,14 @@ export function cn(...inputs: ClassValue[]) {
 interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: "primary" | "secondary" | "ghost" | "danger" | "outline";
   size?: "sm" | "md" | "lg";
+  loading?: boolean;
 }
 
 export const Button: React.FC<ButtonProps> = ({
   variant = "primary",
   size = "md",
+  loading = false,
+  disabled,
   className,
   children,
   ...props
@@ -34,6 +37,7 @@ export const Button: React.FC<ButtonProps> = ({
   };
   return (
     <button
+      disabled={disabled || loading}
       className={cn(
         "inline-flex items-center justify-center whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]",
         variants[variant],

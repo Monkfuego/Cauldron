@@ -412,6 +412,16 @@ export interface WorkspaceCreationResult {
   skipped_existing_files: string[];
 }
 
+export interface AiMessageRecord {
+  id: string;
+  conversation_id: string;
+  role: "system" | "user" | "assistant";
+  content: string;
+  tokens_used: number;
+  model: string;
+  created_at: string;
+}
+
 export type AppRoute =
   | "dashboard"
   | "architect"
@@ -421,4 +431,5 @@ export type AppRoute =
   | "forms"
   | "clients"
   | "finance"
+  | "ml_lab"
   | "settings";
