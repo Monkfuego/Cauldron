@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/Primitives";
 import { DynamicFormRenderer } from "@/features/forms/DynamicFormRenderer";
 import { downloadJson, formatDate } from "@/utils/format";
+import { exportShareableIntakeHtml, parseClientIntakeResponseJson } from "@/utils/pdfAndPortalExport";
 
 const DEFAULT_FORM_SCHEMA: DynamicFormSchema = {
   title: "Client Discovery Intake",
@@ -202,8 +203,53 @@ export const FormsPage: React.FC = () => {
                         }
                       >
                         <Download className="w-3.5 h-3.5" />
-                        Export
+                        Export JSON
                       </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          const html = exportShareableIntakeHtml(selected.id, parsedSchema);
+                          const blob = new Blob([html], { type: "text/html" });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement("a");
+                          a.href = url;
+                          a.download = `${selected.title.replace(/\s+/g, "_")}_Client_Form.html`;
+                          a.click();
+                          URL.revokeObjectURL(url);
+                          addToast({ type: "success", title: "Exported standalone HTML client form" });
+                        }}
+                      >
+                        Share HTML
+                      </Button>
+                      <label className="inline-flex items-center gap-1 h-7 px-2.5 rounded-md text-xs border border-[var(--border)] bg-[var(--bg)] hover:bg-[var(--surface-elevated)] cursor-pointer">
+                        Import Response
+                        <input
+                          type="file"
+                          accept=".json"
+                          className="hidden"
+                          onChange={async (e) => {
+                            const f = e.target.files?.[0];
+                            if (!f) return;
+                            try {
+                              const parsed = parseClientIntakeResponseJson(await f.text());
+                              await api.submitFormResponse({
+                                formId: selected.id,
+                                projectId: selected.project_id,
+                                submittedBy: parsed.submittedBy,
+                                responsesJson: JSON.stringify(parsed.responses),
+                                unansweredKeysJson: "[]",
+                              });
+                              const subs = await api.listFormSubmissions(selected.id);
+                              setSubmissions(subs);
+                              triggerRefresh();
+                              addToast({ type: "success", title: `Imported response from ${parsed.submittedBy}` });
+                            } catch (err) {
+                              addToast({ type: "error", title: "Import failed", description: String(err) });
+                            }
+                          }}
+                        />
+                      </label>
                     </div>
                   </div>
 

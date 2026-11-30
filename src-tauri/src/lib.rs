@@ -15,7 +15,12 @@ pub fn run() {
                 .path()
                 .app_data_dir()
                 .map_err(|e| format!("Unable to resolve app data dir: {e}"))?;
-            let db_state = database::init_database(app_data.join("rexx_os.db"))
+            let db_path = app_data.join("rexx_os.db");
+            if let Some(roaming_root) = app_data.parent() {
+                let legacy_db = roaming_root.join("com.rexxos.desktop").join("rexx_os.db");
+                let _ = database::migrate_legacy_db_if_needed(&db_path, &legacy_db);
+            }
+            let db_state = database::init_database(db_path)
                 .map_err(|e| format!("Database initialization error: {e}"))?;
             app.manage(db_state);
             Ok(())
@@ -99,11 +104,54 @@ pub fn run() {
             commands::ai_fs_commands::list_project_ai_messages,
             commands::ai_fs_commands::save_project_ai_message,
             commands::ai_fs_commands::preview_project_workspace,
+            commands::ai_fs_commands::get_default_workspace_root,
             commands::ai_fs_commands::create_project_workspace_cmd,
             commands::ai_fs_commands::list_project_files_cmd,
+            commands::ai_fs_commands::read_project_file_cmd,
             commands::ai_fs_commands::open_project_folder,
+            commands::ai_fs_commands::open_in_editor,
             commands::ai_fs_commands::check_cloud_cli_status,
+            commands::ai_fs_commands::execute_http_request,
+            commands::ai_fs_commands::run_project_test_command,
+            commands::ai_fs_commands::write_project_files_batch,
+            commands::ai_fs_commands::install_cli_tool,
+            commands::ai_fs_commands::run_user_terminal_command,
+            commands::ai_fs_commands::launch_external_terminal,
+            // Extras: Time Tracking, AI Usage, Git, Cloud (GCP/OCI), Read-only SQL, Portfolio, Hosting
+            commands::extras_commands::list_task_time_logs,
+            commands::extras_commands::log_task_time,
+            commands::extras_commands::get_project_ai_usage,
+            commands::extras_commands::get_project_git_status,
+            commands::extras_commands::get_project_git_graph,
+            commands::extras_commands::run_git_action,
+            commands::extras_commands::get_project_cloud_config,
+            commands::extras_commands::save_project_cloud_config,
+            commands::extras_commands::run_cloud_readonly_command,
+            commands::extras_commands::run_readonly_sqlite_query,
+            commands::extras_commands::list_portfolio_items,
+            commands::extras_commands::save_portfolio_item,
+            commands::extras_commands::delete_portfolio_item,
+            commands::extras_commands::run_hosting_command,
+            commands::extras_commands::list_workflow_boards,
+            commands::extras_commands::save_workflow_board,
+            commands::extras_commands::delete_workflow_board,
+            commands::extras_commands::list_project_env_vars,
+            commands::extras_commands::save_project_env_var,
+            commands::extras_commands::delete_project_env_var,
+            commands::extras_commands::start_mock_server,
+            commands::extras_commands::stop_mock_server,
+            commands::extras_commands::get_mock_server_status,
+            commands::extras_commands::run_infra_readonly_command,
+            commands::extras_commands::set_discord_presence,
+            commands::extras_commands::clear_discord_presence,
+            // Billing & Payment Links (Razorpay / Stripe)
+            commands::billing_commands::set_billing_credentials,
+            commands::billing_commands::check_billing_credentials,
+            commands::billing_commands::list_payment_links,
+            commands::billing_commands::create_payment_link,
+            commands::billing_commands::check_payment_link_status,
+            commands::billing_commands::send_resend_email,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Rexx OS");
+        .expect("error while running Cauldron");
 }

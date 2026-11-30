@@ -2,35 +2,41 @@
 
 @layer base {
   :root {
-    --bg: #f8fafc;
-    --surface: #ffffff;
-    --surface-elevated: #f1f5f9;
-    --border: #e2e8f0;
-    --border-subtle: #f1f5f9;
-    --text: #0f172a;
-    --text-muted: #64748b;
+    --bg: #f5f5f7;
+    --surface: rgba(255, 255, 255, 0.76);
+    --surface-elevated: rgba(244, 244, 246, 0.88);
+    --surface-solid: #ffffff;
+    --border: rgba(0, 0, 0, 0.09);
+    --border-subtle: rgba(0, 0, 0, 0.05);
+    --text: #111113;
+    --text-muted: #52525b;
     --primary: #2563eb;
     --primary-foreground: #ffffff;
-    --accent: #eff6ff;
+    --accent: rgba(0, 0, 0, 0.06);
     --danger: #dc2626;
     --success: #16a34a;
     --warning: #d97706;
+    --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+    --glass-blur: blur(16px);
   }
 
   .dark {
-    --bg: #0b0d11;
-    --surface: #12151c;
-    --surface-elevated: #191d26;
-    --border: #232936;
-    --border-subtle: #1c212b;
-    --text: #f1f5f9;
-    --text-muted: #94a3b8;
-    --primary: #3b82f6;
+    --bg: #09090b;
+    --surface: rgba(22, 22, 26, 0.74);
+    --surface-elevated: rgba(34, 34, 39, 0.82);
+    --surface-solid: #141418;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-subtle: rgba(255, 255, 255, 0.05);
+    --text: #f4f4f5;
+    --text-muted: #a1a1aa;
+    --primary: #2563eb;
     --primary-foreground: #ffffff;
-    --accent: #1e293b;
+    --accent: rgba(255, 255, 255, 0.08);
     --danger: #ef4444;
     --success: #22c55e;
     --warning: #f59e0b;
+    --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+    --glass-blur: blur(16px);
   }
 
   * {
@@ -39,11 +45,42 @@
 
   body {
     background-color: var(--bg);
+    background-image:
+      radial-gradient(ellipse 65% 40% at 20% 0%, rgba(255, 255, 255, 0.045) 0%, transparent 65%),
+      radial-gradient(ellipse 50% 40% at 85% 100%, rgba(255, 255, 255, 0.03) 0%, transparent 65%);
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
     overflow: hidden;
   }
+
+  select option {
+    background-color: var(--surface-solid);
+    color: var(--text);
+  }
+}
+
+/* iOS-inspired neutral Liquid Glass for shell, modals, and cards */
+.glass-panel {
+  background: linear-gradient(160deg, var(--surface) 0%, rgba(16, 16, 20, 0.66) 100%);
+  backdrop-filter: var(--glass-blur);
+  -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow);
+}
+
+:root:not(.dark) .glass-panel {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 244, 246, 0.72) 100%);
+}
+
+/* Lightweight surface card without heavy nested blur for zero-lag scrolling */
+.glass-card {
+  background: linear-gradient(165deg, rgba(28, 28, 33, 0.78) 0%, rgba(18, 18, 22, 0.84) 100%);
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+:root:not(.dark) .glass-card {
+  background: linear-gradient(165deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 248, 250, 0.82) 100%);
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
 }
 
 /* Subtle custom scrollbars */
@@ -57,8 +94,12 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background: rgba(255, 255, 255, 0.14);
   border-radius: 9999px;
+}
+
+:root:not(.dark) ::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.16);
 }
 
 ::-webkit-scrollbar-thumb:hover {

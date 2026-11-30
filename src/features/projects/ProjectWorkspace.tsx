@@ -1,20 +1,28 @@
 import React, { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   Activity,
   ArrowLeft,
   Bot,
   CheckCircle2,
   ClipboardList,
+  Clock,
+  Cloud,
+  Code2,
   DollarSign,
   FileText,
   FolderOpen,
+  GitBranch,
   Kanban,
   List,
   Plus,
+  Printer,
   Send,
   ShieldCheck,
   Sparkles,
 } from "lucide-react";
+import { buildProjectInitializations } from "@/utils/workspaceInit";
+import { printHandoverPackPdf, printQuotationOrInvoicePdf } from "@/utils/pdfAndPortalExport";
 import { api } from "@/services/api";
 import { askProjectAssistant } from "@/services/ai/projectAssistant";
 import { useAppStore } from "@/stores/useAppStore";
@@ -41,7 +49,7 @@ import {
 } from "@/types";
 import { Badge, Button, Card, Input, Select, Textarea } from "@/components/ui/Primitives";
 import { DynamicFormRenderer } from "@/features/forms/DynamicFormRenderer";
-import { formatCurrency, formatDate, slugify, todayIsoDate } from "@/utils/format";
+import { formatCurrency, formatDate, todayIsoDate } from "@/utils/format";
 
 type TabId =
   | "overview"
@@ -53,6 +61,7 @@ type TabId =
   | "files"
   | "finance"
   | "qa"
+  | "git_cloud"
   | "activity"
   | "assistant";
 
@@ -66,6 +75,7 @@ const TABS: { id: TabId; label: string }[] = [
   { id: "files", label: "Files" },
   { id: "finance", label: "Finance" },
   { id: "qa", label: "QA & Delivery" },
+  { id: "git_cloud", label: "Git & Cloud" },
   { id: "activity", label: "Activity" },
   { id: "assistant", label: "AI Assistant" },
 ];
@@ -110,6 +120,34 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
   const [aiQuestion, setAiQuestion] = useState("");
   const [aiThinking, setAiThinking] = useState(false);
 
+  // Time Tracking, AI Usage, Git & Cloud state
+  const [timeLogs, setTimeLogs] = useState<{ id: string; task_id: string; duration_minutes: number }[]>([]);
+  const [timerTaskId, setTimerTaskId] = useState<string | null>(null);
+  const [timerStartMs, setTimerStartMs] = useState<number>(0);
+  const [aiUsage, setAiUsage] = useState<{ total_tokens: number; message_count: number }>({
+    total_tokens: 0,
+    message_count: 0,
+  });
+  const [gitStatus, setGitStatus] = useState<{
+    is_repo: boolean;
+    branch: string;
+    dirty_files: string[];
+    recent_commits: { hash: string; author: string; date: string; message: string }[];
+  } | null>(null);
+  const [cloudConfig, setCloudConfig] = useState({
+    provider: "none",
+    account_or_profile: "",
+    project_or_compartment_id: "",
+    region: "",
+    notes: "",
+  });
+  const [cloudOutput, setCloudOutput] = useState<{
+    command_label: string;
+    success: boolean;
+    stdout: string;
+    stderr: string;
+  } | null>(null);
+
   const loadAll = async () => {
     try {
       const [p, cats, t, ms, reqs, dels, fms, docs, qts, pays, qa, act, msgs] = await Promise.all([
@@ -143,7 +181,11 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
 
       if (p.folder_path) {
         api.listProjectFiles(p.folder_path).then(setFiles).catch(() => setFiles([]));
+        api.getProjectGitStatus(p.folder_path).then(setGitStatus).catch(() => setGitStatus(null));
       }
+      api.listTaskTimeLogs(projectId).then(setTimeLogs).catch(() => setTimeLogs([]));
+      api.getProjectAiUsage(projectId).then(setAiUsage).catch(() => {});
+      api.getProjectCloudConfig(projectId).then((cfg) => setCloudConfig(cfg)).catch(() => {});
     } catch (err) {
       addToast({ type: "error", title: "Failed to load workspace", description: String(err) });
     }
@@ -193,54 +235,50 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
     triggerRefresh();
   };
 
-  const handleCreateWorkspaceOnDisk = async () => {
-    if (!settings.workspace_root.trim()) {
-      addToast({
-        type: "warning",
-        title: "Workspace root not set",
-        description: "Set your Workspace Root directory in Settings first.",
+  const handleCreateWorkspaceOnDisk = async (launchEditor?: "antigravity" | "vscode") => {
+    try {
+      let root = settings.workspace_root.trim();
+      if (!root) {
+        root = await api.getDefaultWorkspaceRoot();
+      }
+      const { folderName, folders, files: starterFiles } = buildProjectInitializations({
+        project,
+        requirements,
+        deliverables,
       });
-      navigate("settings");
-      return;
+      const res = await api.createProjectWorkspace(
+        project.id,
+        root,
+        folderName,
+        folders,
+        starterFiles,
+        false
+      );
+      addToast({
+        type: "success",
+        title: "Project workspace initialized",
+        description: res.project_folder_path,
+      });
+      triggerRefresh();
+      if (launchEditor) {
+        await api.openInEditor(res.project_folder_path, launchEditor);
+      }
+    } catch (err) {
+      addToast({ type: "error", title: "Workspace creation failed", description: String(err) });
     }
-    const folderName = slugify(project.name).replace(/-/g, "_");
-    const defaultFolders = [
-      "01_Client_Requirements",
-      "02_Research",
-      "03_Design",
-      "04_Development",
-      "05_Testing",
-      "06_Delivery",
-      "07_Documentation",
-    ];
-    const starterFiles = [
-      {
-        relative_path: "README.md",
-        content: `# ${project.name}\n\nClient: ${project.client_name ?? "Unassigned"}\nStatus: ${project.status}\n\n## Description\n${project.description}\n`,
-      },
-      {
-        relative_path: "01_Client_Requirements/requirements.md",
-        content: `# Requirements\n\n${requirements.map((r) => `- [${r.is_confirmed ? "x" : " "}] **${r.title}** (${r.priority})`).join("\n")}\n`,
-      },
-      {
-        relative_path: "06_Delivery/delivery_checklist.md",
-        content: `# Delivery Checklist\n\n${deliverables.map((d) => `- [${d.is_completed ? "x" : " "}] ${d.title}`).join("\n")}\n`,
-      },
-    ];
-    const res = await api.createProjectWorkspace(
-      project.id,
-      settings.workspace_root,
-      folderName,
-      defaultFolders,
-      starterFiles,
-      false
-    );
-    addToast({
-      type: "success",
-      title: "Project workspace created",
-      description: res.project_folder_path,
-    });
-    triggerRefresh();
+  };
+
+  const handleBrowseAndSetRoot = async () => {
+    try {
+      const selected = await open({ directory: true, multiple: false, title: "Select Workspace Root" });
+      if (typeof selected === "string" && selected.trim()) {
+        await api.updateAppSettings({ workspace_root: selected });
+        useAppStore.getState().setSettings({ ...settings, workspace_root: selected });
+        addToast({ type: "success", title: "Workspace root updated", description: selected });
+      }
+    } catch (err) {
+      addToast({ type: "error", title: "Folder picker failed", description: String(err) });
+    }
   };
 
   const handleAskAssistant = async (promptOverride?: string) => {
@@ -505,6 +543,37 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
                     </span>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
+                    <span className="text-[11px] text-[var(--text-muted)]">
+                      {Math.round(
+                        timeLogs
+                          .filter((l) => l.task_id === t.id)
+                          .reduce((s, l) => s + l.duration_minutes, 0)
+                      )}
+                      m
+                    </span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (timerTaskId === t.id) {
+                          const mins = Math.max(1, Math.round((Date.now() - timerStartMs) / 60000));
+                          await api.logTaskTime(t.id, project.id, mins, "Timer session");
+                          setTimerTaskId(null);
+                          addToast({ type: "success", title: `Logged ${mins}m on "${t.title}"` });
+                          triggerRefresh();
+                        } else {
+                          setTimerTaskId(t.id);
+                          setTimerStartMs(Date.now());
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] border cursor-pointer ${
+                        timerTaskId === t.id
+                          ? "bg-amber-500/15 border-amber-500 text-amber-500"
+                          : "bg-[var(--bg)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                      }`}
+                    >
+                      <Clock className="w-3 h-3" />
+                      {timerTaskId === t.id ? "Stop" : "Timer"}
+                    </button>
                     <Badge variant="muted">{t.phase_name}</Badge>
                     <Badge>{t.priority}</Badge>
                     <Badge variant={t.status === "Done" ? "success" : "info"}>{t.status}</Badge>
@@ -741,17 +810,56 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
                 {project.folder_path || "No local folder created yet."}
               </p>
             </div>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {!project.folder_path ? (
-                <Button size="sm" onClick={handleCreateWorkspaceOnDisk}>
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  Create Workspace Folders & Starter Docs
-                </Button>
+                <>
+                  <Button size="sm" variant="outline" onClick={handleBrowseAndSetRoot}>
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    {settings.workspace_root ? "Change Root" : "Pick Root Folder"}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => handleCreateWorkspaceOnDisk()}>
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Create & Initialize
+                  </Button>
+                  <Button size="sm" onClick={() => handleCreateWorkspaceOnDisk("antigravity")}>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Create & Open in Antigravity
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => handleCreateWorkspaceOnDisk("vscode")}>
+                    <Code2 className="w-3.5 h-3.5" />
+                    Create & Open in VS Code
+                  </Button>
+                </>
               ) : (
-                <Button size="sm" variant="secondary" onClick={() => api.openProjectFolder(project.folder_path)}>
-                  <FolderOpen className="w-3.5 h-3.5" />
-                  Open in Explorer
-                </Button>
+                <>
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      api.openInEditor(project.folder_path, "antigravity").catch((err) =>
+                        addToast({ type: "error", title: "Could not launch Antigravity", description: String(err) })
+                      )
+                    }
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Open in Antigravity
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api.openInEditor(project.folder_path, "vscode").catch((err) =>
+                        addToast({ type: "error", title: "Could not launch VS Code", description: String(err) })
+                      )
+                    }
+                  >
+                    <Code2 className="w-3.5 h-3.5" />
+                    Open in VS Code
+                  </Button>
+                  <Button size="sm" variant="outline" onClick={() => api.openProjectFolder(project.folder_path)}>
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Explorer
+                  </Button>
+                </>
               )}
             </div>
           </div>
@@ -830,19 +938,66 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
           </Card>
 
           <Card className="p-4 space-y-2 text-xs">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Quotations ({quotations.length}) & Payments ({payments.length})
-            </h3>
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Quotations ({quotations.length}) & Payments ({payments.length})
+              </h3>
+              <span className="text-[11px] text-[var(--text-muted)]">
+                {(() => {
+                  const totalMins = timeLogs.reduce((s, l) => s + l.duration_minutes, 0);
+                  const collected = payments.reduce((s, p) => s + (p.payment_type === "Refund" ? -p.amount : p.amount), 0);
+                  const hrs = totalMins / 60;
+                  return hrs > 0
+                    ? `${hrs.toFixed(1)}h logged · ${formatCurrency(collected / hrs, project.currency)}/hr`
+                    : `${totalMins.toFixed(0)}m logged`;
+                })()}
+              </span>
+            </div>
             {quotations.map((q) => (
-              <div key={q.id} className="flex justify-between p-2 rounded bg-[var(--bg)] border border-[var(--border)]">
+              <div key={q.id} className="flex items-center justify-between gap-2 p-2 rounded bg-[var(--bg)] border border-[var(--border)]">
                 <span>{q.quote_number} · {q.title}</span>
-                <span className="font-semibold">{formatCurrency(q.amount, q.currency)}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold">{formatCurrency(q.amount, q.currency)}</span>
+                  <button
+                    title="Print / Save Quote PDF"
+                    onClick={() =>
+                      printQuotationOrInvoicePdf({
+                        kind: "QUOTATION",
+                        number: q.quote_number,
+                        project,
+                        amount: q.amount,
+                        notes: q.notes,
+                        quotation: q,
+                      })
+                    }
+                    className="p-1 rounded hover:bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
             {payments.map((p) => (
-              <div key={p.id} className="flex justify-between p-2 rounded bg-[var(--bg)] border border-[var(--border)]">
+              <div key={p.id} className="flex items-center justify-between gap-2 p-2 rounded bg-[var(--bg)] border border-[var(--border)]">
                 <span>{p.payment_type} ({formatDate(p.paid_at)})</span>
-                <span className="font-semibold text-emerald-500">+{formatCurrency(p.amount, p.currency)}</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-semibold text-emerald-500">+{formatCurrency(p.amount, p.currency)}</span>
+                  <button
+                    title="Print / Save Receipt PDF"
+                    onClick={() =>
+                      printQuotationOrInvoicePdf({
+                        kind: "INVOICE",
+                        number: p.reference_number || p.id.slice(0, 8).toUpperCase(),
+                        project,
+                        amount: p.amount,
+                        notes: `${p.payment_type} via ${p.payment_method} on ${formatDate(p.paid_at)}`,
+                      })
+                    }
+                    className="p-1 rounded hover:bg-[var(--surface-elevated)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </Card>
@@ -857,6 +1012,21 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
               QA & Delivery Checklists
             </h3>
             <div className="flex gap-2">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() =>
+                  printHandoverPackPdf({
+                    project,
+                    deliverables,
+                    completedTasks: project.completed_tasks,
+                    totalTasks: project.total_tasks,
+                  })
+                }
+              >
+                <Printer className="w-3.5 h-3.5" />
+                Export Handover PDF
+              </Button>
               {qaLists.length === 0 && (
                 <Button
                   size="sm"
@@ -914,6 +1084,243 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
         </div>
       )}
 
+      {/* GIT & CLOUD (GCP / ORACLE OCI) TAB */}
+      {tab === "git_cloud" && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Git Repo & Commit-to-Update */}
+          <Card className="p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 font-semibold">
+                <GitBranch className="w-4 h-4 text-[var(--primary)]" />
+                Git Repository Status
+              </div>
+              {project.folder_path && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => api.getProjectGitStatus(project.folder_path).then(setGitStatus)}
+                >
+                  Refresh
+                </Button>
+              )}
+            </div>
+            {!project.folder_path ? (
+              <p className="text-[var(--text-muted)]">Create a local project folder in the Files tab first.</p>
+            ) : !gitStatus?.is_repo ? (
+              <p className="text-[var(--text-muted)]">No `.git` repository detected in `{project.folder_path}`.</p>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-center justify-between p-2 rounded bg-[var(--bg)] border border-[var(--border)]">
+                  <span>Branch: <strong>{gitStatus.branch}</strong></span>
+                  <Badge variant={gitStatus.dirty_files.length > 0 ? "warning" : "success"}>
+                    {gitStatus.dirty_files.length} modified
+                  </Badge>
+                </div>
+                <div className="space-y-1 max-h-48 overflow-y-auto">
+                  {gitStatus.recent_commits.map((c) => (
+                    <div key={c.hash} className="p-2 rounded bg-[var(--bg)] border border-[var(--border)]">
+                      <div className="flex justify-between text-[10px] text-[var(--text-muted)]">
+                        <span className="font-mono">{c.hash}</span>
+                        <span>{c.date}</span>
+                      </div>
+                      <div className="font-medium mt-0.5">{c.message}</div>
+                    </div>
+                  ))}
+                </div>
+                {gitStatus.recent_commits.length > 0 && (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      const commitSummary = gitStatus.recent_commits.map((c) => `- ${c.message} (${c.date})`).join("\n");
+                      setTab("assistant");
+                      handleAskAssistant(`Draft a concise client progress update based on these recent commits:\n${commitSummary}`);
+                    }}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Draft Client Update from Commits
+                  </Button>
+                )}
+              </div>
+            )}
+          </Card>
+
+          {/* GCP & Oracle OCI Integration */}
+          <Card className="p-4 space-y-3 text-xs">
+            <div className="flex items-center gap-2 font-semibold">
+              <Cloud className="w-4 h-4 text-[var(--primary)]" />
+              Cloud Deployment Config (AWS / GCP / Oracle OCI)
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[11px] text-[var(--text-muted)] mb-1">Cloud Provider</label>
+                <Select
+                  value={cloudConfig.provider}
+                  onChange={(e) => setCloudConfig({ ...cloudConfig, provider: e.target.value })}
+                >
+                  <option value="none">None / Local</option>
+                  <option value="aws">Amazon Web Services (AWS)</option>
+                  <option value="gcp">Google Cloud (GCP)</option>
+                  <option value="oci">Oracle Cloud (OCI)</option>
+                </Select>
+              </div>
+              <div>
+                <label className="block text-[11px] text-[var(--text-muted)] mb-1">Region</label>
+                <Input
+                  value={cloudConfig.region}
+                  onChange={(e) => setCloudConfig({ ...cloudConfig, region: e.target.value })}
+                  placeholder={
+                    cloudConfig.provider === "oci"
+                      ? "ap-mumbai-1"
+                      : cloudConfig.provider === "aws"
+                        ? "ap-south-1"
+                        : "asia-south1"
+                  }
+                />
+              </div>
+              <div className="col-span-2">
+                <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                  {cloudConfig.provider === "oci"
+                    ? "OCI Compartment OCID"
+                    : cloudConfig.provider === "aws"
+                      ? "AWS Account ID / Profile"
+                      : "GCP Project ID"}
+                </label>
+                <Input
+                  value={cloudConfig.project_or_compartment_id}
+                  onChange={(e) => setCloudConfig({ ...cloudConfig, project_or_compartment_id: e.target.value })}
+                  placeholder="Enter ID or leave blank for CLI default"
+                />
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                onClick={async () => {
+                  await api.saveProjectCloudConfig({
+                    projectId: project.id,
+                    provider: cloudConfig.provider,
+                    accountOrProfile: cloudConfig.account_or_profile,
+                    projectOrCompartmentId: cloudConfig.project_or_compartment_id,
+                    region: cloudConfig.region,
+                    notes: cloudConfig.notes,
+                  });
+                  addToast({ type: "success", title: "Cloud config saved" });
+                }}
+              >
+                Save Cloud Config
+              </Button>
+              {cloudConfig.provider === "aws" && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("aws", "whoami", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    Caller Identity
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("aws", "list_s3", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    List S3 Buckets
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("aws", "list_lambda", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    List Lambda
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("aws", "list_ec2", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    List EC2
+                  </Button>
+                </>
+              )}
+              {cloudConfig.provider === "gcp" && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("gcp", "list_cloud_run", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    List Cloud Run
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("gcp", "list_buckets", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    List GCS Buckets
+                  </Button>
+                </>
+              )}
+              {cloudConfig.provider === "oci" && (
+                <>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("oci", "list_buckets", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    List OCI Buckets
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() =>
+                      api
+                        .runCloudReadonlyCommand("oci", "list_autonomous_db", cloudConfig.project_or_compartment_id, cloudConfig.region)
+                        .then(setCloudOutput)
+                    }
+                  >
+                    List Autonomous DBs
+                  </Button>
+                </>
+              )}
+            </div>
+            {cloudOutput && (
+              <pre className="p-2.5 rounded bg-[var(--bg)] border border-[var(--border)] font-mono text-[10px] max-h-48 overflow-auto whitespace-pre-wrap">
+                $ {cloudOutput.command_label}
+                {"\n"}
+                {cloudOutput.stdout || cloudOutput.stderr || "(No output)"}
+              </pre>
+            )}
+          </Card>
+        </div>
+      )}
+
       {/* ACTIVITY TAB */}
       {tab === "activity" && (
         <Card className="p-4 space-y-2">
@@ -938,6 +1345,9 @@ export const ProjectWorkspace: React.FC<{ projectId: string }> = ({ projectId })
             <div className="flex items-center gap-2 text-xs font-semibold">
               <Bot className="w-4 h-4 text-[var(--primary)]" />
               Context-Aware Project Assistant
+              <Badge variant="muted">
+                {aiUsage.total_tokens.toLocaleString()} tokens ({aiUsage.message_count} msgs)
+              </Badge>
             </div>
             <div className="flex flex-wrap gap-1.5">
               {[

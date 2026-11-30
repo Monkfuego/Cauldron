@@ -240,3 +240,15 @@ fn collect_entries(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_sanitize_name_and_path_traversal_block() {
+        assert_eq!(sanitize_name("Acme: Surgical/App?"), "Acme__Surgical_App_");
+        assert!(validate_relative_path("../../etc/passwd").is_err());
+        assert!(validate_relative_path("04_Development/Backend/main.ts").is_ok());
+    }
+}

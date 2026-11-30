@@ -391,6 +391,8 @@ export interface AppSettings {
   ai_base_url: string;
   confirm_before_external_ai: boolean;
   sidebar_collapsed: boolean;
+  discord_rpc_enabled?: boolean;
+  discord_client_id?: string;
 }
 
 export interface FileTreeNode {
@@ -422,9 +424,28 @@ export interface AiMessageRecord {
   created_at: string;
 }
 
+export interface PortfolioItem {
+  id: string;
+  project_id: string | null;
+  title: string;
+  slug: string;
+  category: string;
+  summary: string;
+  tech_stack: string[];
+  live_url: string;
+  repo_url: string;
+  metrics_highlight: string;
+  featured: boolean;
+  published: boolean;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
 export type AppRoute =
   | "dashboard"
   | "architect"
+  | "code_studio"
   | "projects"
   | "project_detail"
   | "playbooks"
@@ -432,4 +453,17 @@ export type AppRoute =
   | "clients"
   | "finance"
   | "ml_lab"
+  | "testing_lab"
+  | "database_hub"
+  | "hosting_portfolio"
+  | "architecture_board"
+  | "infra_hub"
+  | "github_hub"
+  | "llm_agents"
+  | "mobile_desktop"
+  | "auth_billing"
+  | "cicd_iac"
+  | "openapi_mock"
+  | "env_vault"
+  | "terminal"
   | "settings";

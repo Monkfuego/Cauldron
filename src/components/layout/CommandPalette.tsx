@@ -1,14 +1,28 @@
 import React, { useEffect, useState } from "react";
 import {
   BookOpen,
+  Bot,
+  BrainCircuit,
   Briefcase,
   ClipboardList,
+  Code2,
+  Compass,
+  Container,
+  Database,
+  FlaskConical,
+  GitBranch,
   IndianRupee,
+  KeyRound,
   LayoutDashboard,
+  Rocket,
   Search,
+  Server,
   Settings,
-  Sparkles,
+  Shield,
+  Smartphone,
+  Terminal,
   Users,
+  Workflow,
 } from "lucide-react";
 import { useAppStore } from "@/stores/useAppStore";
 import { api } from "@/services/api";
@@ -52,13 +66,27 @@ export const CommandPalette: React.FC = () => {
 
   const allRoutes: { id: AppRoute; label: string; icon: React.ReactNode }[] = [
     { id: "dashboard", label: "Go to Dashboard", icon: <LayoutDashboard className="w-4 h-4" /> },
-    { id: "architect", label: "Open AI Project Architect", icon: <Sparkles className="w-4 h-4" /> },
+    { id: "architect", label: "Open Project Architect", icon: <Compass className="w-4 h-4" /> },
+    { id: "code_studio", label: "Open Code Studio (IDE)", icon: <Code2 className="w-4 h-4" /> },
     { id: "projects", label: "View All Projects", icon: <Briefcase className="w-4 h-4" /> },
     { id: "playbooks", label: "Playbook Library", icon: <BookOpen className="w-4 h-4" /> },
     { id: "forms", label: "Dynamic Intake Forms", icon: <ClipboardList className="w-4 h-4" /> },
     { id: "clients", label: "Clients CRM", icon: <Users className="w-4 h-4" /> },
     { id: "finance", label: "Finance & Earnings", icon: <IndianRupee className="w-4 h-4" /> },
-    { id: "ml_lab", label: "ML Lab, ETL & Formats Bench", icon: <Sparkles className="w-4 h-4" /> },
+    { id: "ml_lab", label: "ML Lab, ETL & Formats Bench", icon: <BrainCircuit className="w-4 h-4" /> },
+    { id: "llm_agents", label: "LLM, LangGraph, Agentic Systems & Hugging Face", icon: <Bot className="w-4 h-4" /> },
+    { id: "testing_lab", label: "Testing Lab & HTTP Toolkit (Postman)", icon: <FlaskConical className="w-4 h-4" /> },
+    { id: "database_hub", label: "Database Studio & Providers", icon: <Database className="w-4 h-4" /> },
+    { id: "hosting_portfolio", label: "Hosting (Vercel) & Portfolio Control", icon: <Rocket className="w-4 h-4" /> },
+    { id: "infra_hub", label: "Docker, Kubernetes & Message Queues", icon: <Container className="w-4 h-4" /> },
+    { id: "github_hub", label: "GitHub History Tree, Pull Requests & Helpbook", icon: <GitBranch className="w-4 h-4" /> },
+    { id: "architecture_board", label: "System Design & Workflow Board", icon: <Workflow className="w-4 h-4" /> },
+    { id: "mobile_desktop", label: "Mobile & Desktop Apps (Expo / Flutter / Tauri)", icon: <Smartphone className="w-4 h-4" /> },
+    { id: "auth_billing", label: "Auth, Razorpay/Stripe Payments & Email", icon: <Shield className="w-4 h-4" /> },
+    { id: "cicd_iac", label: "CI/CD & Terraform Infrastructure as Code", icon: <GitBranch className="w-4 h-4" /> },
+    { id: "openapi_mock", label: "OpenAPI 3.1 & Local Mock Server", icon: <Server className="w-4 h-4" /> },
+    { id: "env_vault", label: "Per-Project .env & Secrets Vault", icon: <KeyRound className="w-4 h-4" /> },
+    { id: "terminal", label: "Open Integrated Terminal (PowerShell / CMD / Git Bash)", icon: <Terminal className="w-4 h-4" /> },
     { id: "settings", label: "Application Settings", icon: <Settings className="w-4 h-4" /> },
   ];
   const routes = allRoutes.filter((r) => !q || r.label.toLowerCase().includes(q));
@@ -73,11 +101,11 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/55 backdrop-blur-sm p-4"
       onClick={() => setCommandPaletteOpen(false)}
     >
       <div
-        className="w-full max-w-xl bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden"
+        className="w-full max-w-xl glass-panel border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 px-4 py-3 border-b border-[var(--border)]">

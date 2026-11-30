@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   Briefcase,
   FolderOpen,
@@ -7,6 +8,7 @@ import {
   Sparkles,
   Trash2,
 } from "lucide-react";
+import { buildProjectInitializations } from "@/utils/workspaceInit";
 import { api } from "@/services/api";
 import { useAppStore } from "@/stores/useAppStore";
 import {
@@ -53,6 +55,9 @@ export const ProjectsPage: React.FC = () => {
   const [agreedValue, setAgreedValue] = useState("0");
   const [selectedCats, setSelectedCats] = useState<string[]>([]);
   const [selectedPlaybooks, setSelectedPlaybooks] = useState<string[]>([]);
+  const [createFolderOnDisk, setCreateFolderOnDisk] = useState(true);
+  const [launchEditor, setLaunchEditor] = useState<"none" | "antigravity" | "vscode">("antigravity");
+  const [customRoot, setCustomRoot] = useState("");
   const [saving, setSaving] = useState(false);
 
   const loadData = async () => {
@@ -111,6 +116,23 @@ export const ProjectsPage: React.FC = () => {
       });
       if (selectedPlaybooks.length > 0) {
         await api.applyPlaybooksToProject(created.id, selectedPlaybooks);
+      }
+      if (createFolderOnDisk) {
+        const root =
+          customRoot.trim() ||
+          useAppStore.getState().settings.workspace_root.trim() ||
+          (await api.getDefaultWorkspaceRoot());
+        const chosenPlaybooks = playbooks.filter((pb) => selectedPlaybooks.includes(pb.id));
+        const { folderName, folders, files } = buildProjectInitializations({
+          project: created,
+          playbooks: chosenPlaybooks,
+        });
+        const ws = await api.createProjectWorkspace(created.id, root, folderName, folders, files, false);
+        if (launchEditor !== "none") {
+          await api.openInEditor(ws.project_folder_path, launchEditor).catch((err) => {
+            addToast({ type: "warning", title: "Folder created, editor launch failed", description: String(err) });
+          });
+        }
       }
       addToast({ type: "success", title: "Project created", description: created.name });
       setCreateOpen(false);
@@ -438,6 +460,47 @@ export const ProjectsPage: React.FC = () => {
                 );
               })}
             </div>
+          </div>
+
+          <div className="p-3 rounded-md border border-[var(--border)] bg-[var(--bg)] space-y-2.5">
+            <label className="flex items-center gap-2 text-xs font-medium cursor-pointer">
+              <input
+                type="checkbox"
+                checked={createFolderOnDisk}
+                onChange={(e) => setCreateFolderOnDisk(e.target.checked)}
+              />
+              Create & initialize project folder on disk (README, .gitignore, .vscode, starter docs)
+            </label>
+            {createFolderOnDisk && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
+                <div className="flex gap-1.5">
+                  <Input
+                    value={customRoot}
+                    onChange={(e) => setCustomRoot(e.target.value)}
+                    placeholder="Default: Documents/RexxOS_Projects"
+                  />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    onClick={async () => {
+                      const sel = await open({ directory: true, multiple: false });
+                      if (typeof sel === "string") setCustomRoot(sel);
+                    }}
+                  >
+                    Browse
+                  </Button>
+                </div>
+                <Select
+                  value={launchEditor}
+                  onChange={(e) => setLaunchEditor(e.target.value as "none" | "antigravity" | "vscode")}
+                >
+                  <option value="antigravity">Launch in Antigravity</option>
+                  <option value="vscode">Launch in VS Code</option>
+                  <option value="none">Do not launch editor</option>
+                </Select>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

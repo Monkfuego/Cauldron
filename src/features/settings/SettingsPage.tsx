@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
@@ -27,7 +27,7 @@ const PROVIDER_DEFAULTS: Record<string, { model: string; baseUrl: string }> = {
 };
 
 export const SettingsPage: React.FC = () => {
-  const { settings, setSettings, addToast } = useAppStore();
+  const { settings, setSettings, addToast, openConfirm } = useAppStore();
   const [form, setForm] = useState(settings);
   const [apiKeyInput, setApiKeyInput] = useState("");
   const [hasKey, setHasKey] = useState(false);
@@ -35,11 +35,12 @@ export const SettingsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
   const [checkingCli, setCheckingCli] = useState(false);
+  const [installingCli, setInstallingCli] = useState<string | null>(null);
 
-  const refreshCliStatus = async () => {
+  const refreshCliStatus = async (force = false) => {
     setCheckingCli(true);
     try {
-      const res = await api.checkCloudCliStatus();
+      const res = await api.checkCloudCliStatus(force);
       setCliStatus(res);
     } catch {
       // Ignore if outside Tauri
@@ -52,9 +53,52 @@ export const SettingsPage: React.FC = () => {
     refreshCliStatus();
   }, []);
 
+  const formRef = useRef(form);
+  const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydratedRef = useRef(false);
+
   useEffect(() => {
-    setForm(settings);
+    if (!hydratedRef.current) {
+      setForm(settings);
+      formRef.current = settings;
+      hydratedRef.current = true;
+    }
   }, [settings]);
+
+  const toSettingsPayload = (f: typeof form) => ({
+    theme: f.theme,
+    default_currency: f.default_currency,
+    workspace_root: f.workspace_root,
+    ai_provider: f.ai_provider,
+    ai_model: f.ai_model,
+    ai_base_url: f.ai_base_url,
+    confirm_before_external_ai: String(f.confirm_before_external_ai),
+    sidebar_collapsed: String(f.sidebar_collapsed),
+    discord_rpc_enabled: String(Boolean(f.discord_rpc_enabled)),
+    discord_client_id: (f.discord_client_id ?? "").trim(),
+  });
+
+  // Auto-persist Settings changes to Zustand + SQLite so leaving the page never loses edits
+  useEffect(() => {
+    formRef.current = form;
+    if (!hydratedRef.current) return;
+    if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    autoSaveTimerRef.current = setTimeout(() => {
+      setSettings(form);
+      api.updateAppSettings(toSettingsPayload(form)).catch(() => {});
+    }, 350);
+    return () => {
+      if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
+    };
+  }, [form]);
+
+  useEffect(() => {
+    return () => {
+      const latest = formRef.current;
+      setSettings(latest);
+      api.updateAppSettings(toSettingsPayload(latest)).catch(() => {});
+    };
+  }, []);
 
   useEffect(() => {
     api
@@ -86,6 +130,8 @@ export const SettingsPage: React.FC = () => {
         ai_base_url: form.ai_base_url,
         confirm_before_external_ai: String(form.confirm_before_external_ai),
         sidebar_collapsed: String(form.sidebar_collapsed),
+        discord_rpc_enabled: String(Boolean(form.discord_rpc_enabled)),
+        discord_client_id: (form.discord_client_id ?? "").trim(),
       });
       if (apiKeyInput.trim()) {
         await api.setAiApiKey(form.ai_provider, apiKeyInput.trim());
@@ -93,6 +139,17 @@ export const SettingsPage: React.FC = () => {
         setHasKey(true);
       }
       setSettings(form);
+      if (form.discord_rpc_enabled && form.discord_client_id?.trim()) {
+        api
+          .setDiscordPresence(
+            form.discord_client_id.trim(),
+            "Cauldron — Fernace Lab",
+            "Configuring Settings"
+          )
+          .catch(() => {});
+      } else {
+        api.clearDiscordPresence().catch(() => {});
+      }
       addToast({ type: "success", title: "Settings saved" });
     } catch (err) {
       addToast({ type: "error", title: "Failed to save settings", description: String(err) });
@@ -312,24 +369,26 @@ export const SettingsPage: React.FC = () => {
         </label>
       </Card>
 
-      {/* Cloud & Tool Integrations (GCP, Oracle OCI, Git) */}
+      {/* Cloud & Tool Integrations (GCP, Oracle OCI, Vercel, Netlify, Newman, Git) */}
       <Card className="p-5 space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
             <Cloud className="w-3.5 h-3.5" />
-            Cloud & Tool Integrations (GCP · Oracle OCI · Git)
+            Cloud & Developer CLIs (Auto-Install & Status)
           </div>
-          <Button size="sm" variant="outline" onClick={refreshCliStatus} disabled={checkingCli}>
-            <RefreshCw className="w-3 h-3" />
+          <Button size="sm" variant="outline" onClick={() => refreshCliStatus(true)} disabled={checkingCli}>
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingCli ? "animate-spin" : ""}`} />
             Re-check CLIs
           </Button>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
           {CLOUD_PROVIDER_SPECS.map((spec) => {
             const st = cliStatus[spec.cliBinary];
+            const canAutoInstall =
+              spec.cliBinary === "aws" || spec.cliBinary === "gcloud" || spec.cliBinary === "oci";
             return (
-              <div key={spec.id} className="p-3 rounded-lg bg-[var(--bg)] border border-[var(--border)] space-y-2 text-xs">
+              <div key={spec.id} className="p-3.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
                   <span className="font-semibold">{spec.name}</span>
                   <Badge variant={st?.installed ? "success" : "muted"}>
@@ -339,67 +398,141 @@ export const SettingsPage: React.FC = () => {
                 <div className="text-[11px] text-[var(--text-muted)] font-mono truncate">
                   {st?.version ?? `Checking ${spec.cliBinary}...`}
                 </div>
-                <div className="text-[11px] text-[var(--text-muted)]">
-                  Auth: <code className="text-[var(--text)]">{spec.authCommand}</code>
+                <div className="text-[11px] font-mono bg-[var(--surface)] p-1.5 rounded border border-[var(--border)] truncate">
+                  {spec.authCommand}
                 </div>
-                <div className="pt-1 border-t border-[var(--border)] space-y-1">
-                  {spec.services.slice(0, 3).map((srv) => (
-                    <div key={srv.name} className="text-[11px]">
-                      <span className="font-medium text-[var(--text)]">{srv.name}</span>:{" "}
-                      <span className="text-[var(--text-muted)]">{srv.useCase}</span>
-                    </div>
-                  ))}
-                </div>
+                {!st?.installed && canAutoInstall && (
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    className="w-full"
+                    disabled={installingCli !== null}
+                    onClick={() =>
+                      openConfirm({
+                        title: `Install ${spec.name} CLI?`,
+                        description: `Runs silent winget install in background for ${spec.cliBinary}. Cauldron stays responsive and refreshes PATH automatically.`,
+                        confirmLabel: `Install ${spec.cliBinary}`,
+                        onConfirm: async () => {
+                          setInstallingCli(spec.cliBinary);
+                          addToast({ type: "info", title: `Installing ${spec.cliBinary}...`, description: "Running in background." });
+                          try {
+                            const res = await api.installCliTool(spec.cliBinary);
+                            addToast({
+                              type: res.success ? "success" : "error",
+                              title: res.success ? `${spec.cliBinary} installed` : `Install exited ${res.exit_code}`,
+                              description: (res.stdout || res.stderr).slice(0, 180),
+                            });
+                            await refreshCliStatus();
+                          } finally {
+                            setInstallingCli(null);
+                          }
+                        },
+                      })
+                    }
+                  >
+                    {installingCli === spec.cliBinary ? "Installing..." : `Auto-Install ${spec.cliBinary}`}
+                  </Button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-[var(--border)] text-xs">
+          <span className="text-[var(--text-muted)]">Extra CLIs:</span>
+          {(["vercel", "netlify", "newman", "terraform", "kubectl", "docker", "gh", "flutter", "adb", "huggingface"] as const).map((tool) => {
+            const statusKey = tool === "huggingface" ? "huggingface-cli" : tool;
+            const st = cliStatus[statusKey];
+            return (
+              <div key={tool} className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--bg)] border border-[var(--border)]">
+                <span className="font-mono font-medium">{tool}</span>
+                <Badge variant={st?.installed ? "success" : "muted"}>
+                  {st?.installed ? "Ready" : "Missing"}
+                </Badge>
+                {!st?.installed && (
+                  <button
+                    type="button"
+                    disabled={installingCli !== null}
+                    onClick={() =>
+                      openConfirm({
+                        title: `Install ${tool}?`,
+                        description: `Runs automated installer for ${tool} (npm/pip/winget).`,
+                        confirmLabel: `Install ${tool}`,
+                        onConfirm: async () => {
+                          setInstallingCli(tool);
+                          try {
+                            const res = await api.installCliTool(tool);
+                            addToast({
+                              type: res.success ? "success" : "error",
+                              title: res.success ? `${tool} installed` : `${tool} install exited ${res.exit_code}`,
+                              description: (res.stderr || res.stdout || "Try running the installer in an elevated terminal.").slice(0, 220),
+                            });
+                            await refreshCliStatus();
+                          } finally {
+                            setInstallingCli(null);
+                          }
+                        },
+                      })
+                    }
+                    className="text-[11px] text-[var(--primary)] hover:underline cursor-pointer"
+                  >
+                    {installingCli === tool ? "..." : "Install"}
+                  </button>
+                )}
               </div>
             );
           })}
         </div>
       </Card>
 
-      {/* Cloud & Developer Integrations (GCP, Oracle Cloud / OCI, Git) */}
-      <Card className="p-5 space-y-4">
+      {/* Discord Rich Presence */}
+      <Card className="p-5 space-y-3">
         <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-            <Cloud className="w-3.5 h-3.5" />
-            Cloud & Developer Integrations (GCP, Oracle OCI, Git)
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Discord Rich Presence (Live Status)
           </div>
-          <Button size="sm" variant="outline" onClick={refreshCliStatus} disabled={checkingCli}>
-            <RefreshCw className={`w-3.5 h-3.5 ${checkingCli ? "animate-spin" : ""}`} />
-            Re-check CLIs
-          </Button>
+          <Badge variant={form.discord_rpc_enabled && form.discord_client_id ? "success" : "muted"}>
+            {form.discord_rpc_enabled && form.discord_client_id ? "Enabled" : "Off"}
+          </Badge>
         </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {CLOUD_PROVIDER_SPECS.map((spec) => {
-            const st = cliStatus[spec.cliBinary];
-            return (
-              <div
-                key={spec.id}
-                className="p-3.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] space-y-2 text-xs"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">{spec.name}</span>
-                  <Badge variant={st?.installed ? "success" : "muted"}>
-                    {st?.installed ? "CLI Ready" : "Not Installed"}
-                  </Badge>
-                </div>
-                <div className="text-[11px] text-[var(--text-muted)] truncate">
-                  {spec.cliBinary}: {st?.version ?? "Checking..."}
-                </div>
-                <div className="text-[11px] font-mono bg-[var(--surface)] p-1.5 rounded border border-[var(--border)] truncate">
-                  {spec.authCommand}
-                </div>
-                <div className="space-y-1 pt-1">
-                  {spec.services.slice(0, 3).map((srv) => (
-                    <div key={srv.name} className="text-[11px]">
-                      <span className="font-medium text-[var(--text)]">{srv.name}</span>
-                      <span className="text-[var(--text-muted)]"> — {srv.useCase}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            );
-          })}
+        <p className="text-xs text-[var(--text-muted)]">
+          Show your active Cauldron project & module live on your Discord profile (requires Discord desktop running and a free Application ID from discord.com/developers/applications).
+        </p>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
+          <Input
+            value={form.discord_client_id ?? ""}
+            onChange={(e) => setForm({ ...form, discord_client_id: e.target.value })}
+            placeholder="Discord Application Client ID (e.g. 1312345678901234567)"
+          />
+          <div className="flex items-center gap-3">
+            <label className="flex items-center gap-2 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                checked={Boolean(form.discord_rpc_enabled)}
+                onChange={(e) => setForm({ ...form, discord_rpc_enabled: e.target.checked })}
+              />
+              Enable Rich Presence
+            </label>
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={!form.discord_client_id?.trim()}
+              onClick={async () => {
+                try {
+                  await api.setDiscordPresence(
+                    form.discord_client_id!.trim(),
+                    "Building in Cauldron",
+                    "Fernace Lab · Live Test"
+                  );
+                  addToast({ type: "success", title: "Discord Rich Presence updated!" });
+                } catch (err) {
+                  addToast({ type: "error", title: "Discord IPC unavailable", description: String(err) });
+                }
+              }}
+            >
+              Test Discord Status
+            </Button>
+          </div>
         </div>
       </Card>
 

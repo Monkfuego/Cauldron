@@ -1,12 +1,15 @@
-import React from "react";
-import { Command, Moon, Plus, Search, Sparkles, Sun } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { Command, FolderGit2, Layers, Minus, Moon, Plus, Search, Square, Sun, X } from "lucide-react";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useAppStore } from "@/stores/useAppStore";
 import { Button } from "@/components/ui/Primitives";
 import { api } from "@/services/api";
+import type { Project } from "@/types";
 
 const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
   architect: "AI Project Architect",
+  code_studio: "AI Code Studio (Natural Language Builder)",
   projects: "Projects",
   project_detail: "Project Workspace",
   playbooks: "Playbook Library",
@@ -14,6 +17,19 @@ const ROUTE_LABELS: Record<string, string> = {
   clients: "Clients CRM",
   finance: "Finance & Earnings",
   ml_lab: "ML Lab, ETL & Formats Bench",
+  llm_agents: "LLM, LangGraph, Agentic Systems & Hugging Face",
+  testing_lab: "Testing Lab & HTTP Toolkit",
+  database_hub: "Database Studio & Providers",
+  hosting_portfolio: "Hosting (Vercel) & Portfolio",
+  infra_hub: "Docker, Kubernetes & Message Queues",
+  github_hub: "GitHub, History Tree & Pull Requests",
+  architecture_board: "System Design & Workflow Board",
+  mobile_desktop: "Mobile & Desktop Apps",
+  auth_billing: "Auth, Payments & Email",
+  cicd_iac: "CI/CD & Terraform IaC",
+  openapi_mock: "OpenAPI 3.1 & Local Mock Server",
+  env_vault: "Per-Project .env & Secrets Vault",
+  terminal: "Integrated Terminal",
   settings: "Settings",
 };
 
@@ -21,6 +37,9 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
   const {
     route,
     navigate,
+    selectedProjectId,
+    setSelectedProjectId,
+    refreshCounter,
     theme,
     setTheme,
     settings,
@@ -29,6 +48,20 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
     setGlobalSearch,
     setCommandPaletteOpen,
   } = useAppStore();
+  const [projects, setProjects] = useState<Project[]>([]);
+
+  useEffect(() => {
+    api
+      .listProjects()
+      .then((list) => {
+        setProjects(list);
+        if (!selectedProjectId && list.length > 0) {
+          const withFolder = list.find((p) => p.folder_path);
+          setSelectedProjectId((withFolder ?? list[0]).id);
+        }
+      })
+      .catch(() => {});
+  }, [refreshCounter]);
 
   const toggleTheme = async () => {
     const next = theme === "dark" ? "light" : "dark";
@@ -41,15 +74,30 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
     }
   };
 
+  const handleWinAction = async (action: "minimize" | "maximize" | "close") => {
+    try {
+      const win = getCurrentWindow();
+      if (action === "minimize") await win.minimize();
+      else if (action === "maximize") await win.toggleMaximize();
+      else await win.close();
+    } catch {
+      // Ignore outside Tauri
+    }
+  };
+
   return (
-    <header className="h-12 px-4 bg-[var(--surface)] border-b border-[var(--border)] flex items-center justify-between gap-4 shrink-0">
+    <header
+      data-tauri-drag-region
+      className="h-12 pl-4 pr-2 glass-panel border-b border-[var(--border)] flex items-center justify-between gap-4 shrink-0 select-none"
+    >
       {/* Breadcrumbs */}
       <div className="flex items-center gap-2 text-xs min-w-0">
         <button
           onClick={() => navigate("dashboard")}
-          className="text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+          className="text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer font-medium"
+          title="Fernace Lab's Cauldron"
         >
-          Rexx OS
+          Cauldron
         </button>
         <span className="text-[var(--text-muted)]">/</span>
         {route === "project_detail" ? (
@@ -72,9 +120,30 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
         )}
       </div>
 
-      {/* Search + Command + Actions */}
-      <div className="flex items-center gap-2">
-        <div className="relative w-56 hidden md:block">
+      {/* Search + Multi-Project Switcher + Command + Actions */}
+      <div className="flex items-center gap-2 min-w-0">
+        {projects.length > 0 && (
+          <div className="hidden lg:flex items-center gap-1.5 px-2 h-7.5 rounded-md bg-[var(--bg)] border border-[var(--border)]">
+            <FolderGit2 className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />
+            <select
+              value={selectedProjectId ?? ""}
+              onChange={(e) => {
+                const nextId = e.target.value || null;
+                setSelectedProjectId(nextId);
+              }}
+              title="Switch Active Project"
+              className="bg-transparent text-xs text-[var(--text)] focus:outline-none max-w-44 truncate cursor-pointer"
+            >
+              {projects.map((p) => (
+                <option key={p.id} value={p.id} className="bg-[var(--surface)] text-[var(--text)]">
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <div className="relative w-44 xl:w-56 hidden md:block">
           <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-2.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
@@ -96,8 +165,8 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
         </Button>
 
         <Button size="sm" onClick={() => navigate("architect")}>
-          <Sparkles className="w-3.5 h-3.5" />
-          <span className="hidden sm:inline">New AI Project</span>
+          <Layers className="w-3.5 h-3.5" />
+          <span className="hidden sm:inline">New Project</span>
         </Button>
 
         <Button variant="secondary" size="sm" onClick={() => navigate("projects")}>
@@ -111,6 +180,31 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
         >
           {theme === "dark" ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
         </button>
+
+        {/* Custom Frameless Window Controls */}
+        <div className="flex items-center gap-0.5 pl-1.5 ml-1 border-l border-[var(--border)]">
+          <button
+            onClick={() => handleWinAction("minimize")}
+            title="Minimize"
+            className="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] cursor-pointer transition-colors"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={() => handleWinAction("maximize")}
+            title="Maximize / Restore"
+            className="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] cursor-pointer transition-colors"
+          >
+            <Square className="w-3 h-3" />
+          </button>
+          <button
+            onClick={() => handleWinAction("close")}
+            title="Close"
+            className="w-8 h-8 rounded-md flex items-center justify-center text-[var(--text-muted)] hover:text-white hover:bg-red-600 cursor-pointer transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
       </div>
     </header>
   );

@@ -39,7 +39,7 @@ export const Button: React.FC<ButtonProps> = ({
     <button
       disabled={disabled || loading}
       className={cn(
-        "inline-flex items-center justify-center whitespace-nowrap transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]",
+        "inline-flex items-center justify-center whitespace-nowrap transition-all duration-150 active:scale-[0.98] cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]",
         variants[variant],
         sizes[size],
         className
@@ -58,7 +58,7 @@ export const Card: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
 }) => (
   <div
     className={cn(
-      "bg-[var(--surface)] border border-[var(--border)] rounded-lg",
+      "glass-card border border-[var(--border)] rounded-xl transition-colors",
       className
     )}
     {...props}
@@ -89,7 +89,7 @@ export const Badge: React.FC<BadgeProps> = ({
   return (
     <span
       className={cn(
-        "inline-flex items-center px-2 py-0.5 text-[11px] font-medium rounded border",
+        "inline-flex items-center px-2 py-0.5 text-[10px] font-medium rounded-md border tracking-wide",
         styles[variant],
         className
       )}
@@ -105,7 +105,7 @@ export const Input: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = ({
 }) => (
   <input
     className={cn(
-      "w-full h-8.5 px-3 text-xs bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] rounded-md placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--primary)] transition-colors",
+      "w-full h-8.5 px-3 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-lg placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
       className
     )}
     {...props}
@@ -118,7 +118,7 @@ export const Textarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement
 }) => (
   <textarea
     className={cn(
-      "w-full px-3 py-2 text-xs bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] rounded-md placeholder:text-[var(--text-muted)] focus:outline-none focus:border-[var(--primary)] transition-colors resize-y",
+      "w-full px-3 py-2 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-lg placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors resize-y",
       className
     )}
     {...props}
@@ -132,7 +132,7 @@ export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement>> = (
 }) => (
   <select
     className={cn(
-      "w-full h-8.5 px-2.5 text-xs bg-[var(--bg)] text-[var(--text)] border border-[var(--border)] rounded-md focus:outline-none focus:border-[var(--primary)] transition-colors",
+      "w-full h-8.5 px-2.5 text-xs bg-[var(--surface-solid)] text-[var(--text)] border border-[var(--border)] rounded-lg focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
       className
     )}
     {...props}
@@ -167,10 +167,10 @@ export const Modal: React.FC<{
 }> = ({ open, onClose, title, subtitle, maxWidth = "max-w-lg", children }) => {
   if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
       <div
         className={cn(
-          "w-full bg-[var(--surface)] border border-[var(--border)] rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]",
+          "w-full glass-panel border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]",
           maxWidth
         )}
       >
@@ -210,7 +210,7 @@ export const ToastContainer: React.FC = () => {
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="flex items-start gap-2.5 p-3 rounded-lg bg-[var(--surface)] border border-[var(--border)] shadow-lg text-xs"
+          className="flex items-start gap-2.5 p-3 rounded-xl glass-panel border border-[var(--border)] text-xs"
         >
           {icons[t.type]}
           <div className="flex-1 min-w-0">
@@ -247,8 +247,9 @@ export const ConfirmDialog: React.FC = () => {
         <Button
           variant={confirmDialog.variant === "danger" ? "danger" : "primary"}
           onClick={async () => {
-            await confirmDialog.onConfirm();
+            const action = confirmDialog.onConfirm;
             closeConfirm();
+            await action();
           }}
         >
           {confirmDialog.confirmLabel ?? "Confirm"}

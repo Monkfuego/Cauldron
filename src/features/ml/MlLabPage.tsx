@@ -37,10 +37,11 @@ import {
 } from "@/services/ml/mlKnowledgeBase";
 import { useAppStore } from "@/stores/useAppStore";
 import type { Project } from "@/types";
-import { Badge, Button, Card, EmptyState, Select } from "@/components/ui/Primitives";
+import { Badge, Button, Card, EmptyState, Select, Textarea } from "@/components/ui/Primitives";
 import { downloadJson, newId } from "@/utils/format";
+import { runSqlOnDataset } from "@/utils/sqlCsvEngine";
 
-type MlTab = "etl" | "bench" | "guide" | "workflows_formats";
+type MlTab = "etl" | "bench" | "guide" | "workflows_formats" | "sql";
 
 export const MlLabPage: React.FC = () => {
   const { addToast } = useAppStore();
@@ -65,6 +66,11 @@ export const MlLabPage: React.FC = () => {
   const [catFilter, setCatFilter] = useState<"all" | MlTaskCategory>("all");
   const [projects, setProjects] = useState<Project[]>([]);
   const [targetProjectId, setTargetProjectId] = useState("");
+  const [sqlTarget, setSqlTarget] = useState<"csv" | "sqlite">("csv");
+  const [sqlQuery, setSqlQuery] = useState(
+    "SELECT * FROM dataset LIMIT 20"
+  );
+  const [sqlResult, setSqlResult] = useState<{ columns: string[]; rows: string[][] } | null>(null);
 
   useEffect(() => {
     api
@@ -283,6 +289,7 @@ export const MlLabPage: React.FC = () => {
           { id: "bench", label: "2. ML Algorithm Test Bench", icon: <FlaskConical className="w-3.5 h-3.5" /> },
           { id: "guide", label: "3. Modern vs. Legacy ML Guide", icon: <BookOpen className="w-3.5 h-3.5" /> },
           { id: "workflows_formats", label: "4. Workflows & Popular Formats", icon: <Workflow className="w-3.5 h-3.5" /> },
+          { id: "sql", label: "5. SQL Scratchpad", icon: <Database className="w-3.5 h-3.5" /> },
         ].map((t) => (
           <button
             key={t.id}
@@ -779,6 +786,90 @@ export const MlLabPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* TAB 5: SQL SCRATCHPAD */}
+      {tab === "sql" && (
+        <Card className="p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold">SQL & Schema Scratchpad</h2>
+              <p className="text-[11px] text-[var(--text-muted)]">
+                Query your uploaded CSV/JSONL dataset in-memory or run read-only SELECT/PRAGMA queries against Rexx OS SQLite
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Select
+                className="w-48"
+                value={sqlTarget}
+                onChange={(e) => {
+                  const v = e.target.value as "csv" | "sqlite";
+                  setSqlTarget(v);
+                  setSqlQuery(
+                    v === "csv"
+                      ? "SELECT * FROM dataset LIMIT 20"
+                      : "SELECT name, type FROM sqlite_master WHERE type='table' ORDER BY name"
+                  );
+                }}
+              >
+                <option value="csv">Uploaded CSV / JSONL Dataset</option>
+                <option value="sqlite">Rexx OS SQLite DB (Read-Only)</option>
+              </Select>
+              <Button
+                size="sm"
+                onClick={async () => {
+                  try {
+                    if (sqlTarget === "csv") {
+                      if (!transformedDataset) {
+                        addToast({ type: "warning", title: "Load a CSV/JSONL dataset first" });
+                        return;
+                      }
+                      setSqlResult(runSqlOnDataset(transformedDataset, sqlQuery));
+                    } else {
+                      const res = await api.runReadonlySqliteQuery(sqlQuery);
+                      setSqlResult(res);
+                    }
+                  } catch (err) {
+                    addToast({ type: "error", title: "SQL error", description: String(err) });
+                  }
+                }}
+              >
+                <Play className="w-3.5 h-3.5" />
+                Run Query
+              </Button>
+            </div>
+          </div>
+
+          <Textarea
+            rows={4}
+            className="font-mono text-xs"
+            value={sqlQuery}
+            onChange={(e) => setSqlQuery(e.target.value)}
+          />
+
+          {sqlResult && (
+            <div className="overflow-x-auto border border-[var(--border)] rounded">
+              <table className="w-full text-[11px] text-left">
+                <thead className="bg-[var(--surface-elevated)] border-b border-[var(--border)]">
+                  <tr>
+                    {sqlResult.columns.map((c) => (
+                      <th key={c} className="p-2 font-semibold whitespace-nowrap">{c}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border)]">
+                  {sqlResult.rows.map((row, ri) => (
+                    <tr key={ri}>
+                      {row.map((cell, ci) => (
+                        <td key={ci} className="p-2 whitespace-nowrap">{cell}</td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
       )}
     </div>
   );

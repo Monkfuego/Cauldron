@@ -51,7 +51,7 @@ export const DashboardPage: React.FC = () => {
     return (
       <div className="p-6 max-w-4xl mx-auto space-y-6">
         <div>
-          <h1 className="text-lg font-semibold text-[var(--text)]">Welcome to Rexx OS</h1>
+          <h1 className="text-lg font-semibold text-[var(--text)]">Welcome to Cauldron</h1>
           <p className="text-xs text-[var(--text-muted)] mt-0.5">
             Your personal AI-powered freelance operating system. Everything shown here is driven by real database records.
           </p>

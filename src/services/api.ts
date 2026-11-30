@@ -14,6 +14,7 @@ import type {
   Milestone,
   Payment,
   Playbook,
+  PortfolioItem,
   Project,
   ProjectDeliverable,
   ProjectRequirement,
@@ -22,6 +23,10 @@ import type {
   ServiceCategory,
   TaskItem,
 } from "@/types";
+
+let cliStatusCache: Record<string, { installed: boolean; version: string }> | null = null;
+let cliStatusCacheAt = 0;
+let cliStatusInflight: Promise<Record<string, { installed: boolean; version: string }>> | null = null;
 
 export const api = {
   // Dashboard & Settings
@@ -304,7 +309,321 @@ export const api = {
     }),
   listProjectFiles: (projectFolder: string) =>
     invoke<FileTreeNode[]>("list_project_files_cmd", { projectFolder }),
+  readProjectFile: (folderPath: string, relativePath: string) =>
+    invoke<string>("read_project_file_cmd", { folderPath, relativePath }),
+  getDefaultWorkspaceRoot: () => invoke<string>("get_default_workspace_root"),
   openProjectFolder: (folderPath: string) => invoke<void>("open_project_folder", { folderPath }),
-  checkCloudCliStatus: () =>
-    invoke<Record<string, { installed: boolean; version: string }>>("check_cloud_cli_status"),
+  openInEditor: (folderPath: string, editor: "antigravity" | "vscode") =>
+    invoke<void>("open_in_editor", { folderPath, editor }),
+  checkCloudCliStatus: async (force = false) => {
+    const now = Date.now();
+    if (!force && cliStatusCache && now - cliStatusCacheAt < 60_000) {
+      return cliStatusCache;
+    }
+    if (!cliStatusInflight || force) {
+      cliStatusInflight = invoke<Record<string, { installed: boolean; version: string }>>(
+        "check_cloud_cli_status"
+      )
+        .then((res) => {
+          cliStatusCache = res;
+          cliStatusCacheAt = Date.now();
+          return res;
+        })
+        .finally(() => {
+          cliStatusInflight = null;
+        });
+    }
+    return cliStatusInflight;
+  },
+  executeHttpRequest: (req: {
+    method: string;
+    url: string;
+    headers: Record<string, string>;
+    body?: string | null;
+    timeout_ms?: number;
+  }) =>
+    invoke<{
+      status: number;
+      status_text: string;
+      duration_ms: number;
+      size_bytes: number;
+      headers: Record<string, string>;
+      body: string;
+    }>("execute_http_request", { req }),
+  runProjectTestCommand: (folderPath: string, runner: string, args: string[]) =>
+    invoke<{
+      exit_code: number;
+      success: boolean;
+      stdout: string;
+      stderr: string;
+      duration_ms: number;
+    }>("run_project_test_command", { folderPath, runner, args }),
+
+  // Time Tracking, AI Usage, Git, Cloud (GCP/OCI), Read-only SQL
+  listTaskTimeLogs: (projectId: string) =>
+    invoke<
+      {
+        id: string;
+        task_id: string;
+        project_id: string;
+        duration_minutes: number;
+        notes: string;
+        logged_at: string;
+      }[]
+    >("list_task_time_logs", { projectId }),
+  logTaskTime: (taskId: string, projectId: string, durationMinutes: number, notes: string) =>
+    invoke<{
+      id: string;
+      task_id: string;
+      project_id: string;
+      duration_minutes: number;
+      notes: string;
+      logged_at: string;
+    }>("log_task_time", { taskId, projectId, durationMinutes, notes }),
+  getProjectAiUsage: (projectId: string) =>
+    invoke<{ total_tokens: number; message_count: number }>("get_project_ai_usage", { projectId }),
+  getProjectGitStatus: (folderPath: string) =>
+    invoke<{
+      is_repo: boolean;
+      branch: string;
+      dirty_files: string[];
+      recent_commits: { hash: string; author: string; date: string; message: string }[];
+    }>("get_project_git_status", { folderPath }),
+  getProjectCloudConfig: (projectId: string) =>
+    invoke<{
+      project_id: string;
+      provider: string;
+      account_or_profile: string;
+      project_or_compartment_id: string;
+      region: string;
+      notes: string;
+      updated_at: string;
+    }>("get_project_cloud_config", { projectId }),
+  saveProjectCloudConfig: (input: {
+    projectId: string;
+    provider: string;
+    accountOrProfile: string;
+    projectOrCompartmentId: string;
+    region: string;
+    notes: string;
+  }) =>
+    invoke<{
+      project_id: string;
+      provider: string;
+      account_or_profile: string;
+      project_or_compartment_id: string;
+      region: string;
+      notes: string;
+      updated_at: string;
+    }>("save_project_cloud_config", input),
+  runCloudReadonlyCommand: (provider: string, action: string, targetId: string, region: string) =>
+    invoke<{
+      command_label: string;
+      success: boolean;
+      stdout: string;
+      stderr: string;
+    }>("run_cloud_readonly_command", { provider, action, targetId, region }),
+  runReadonlySqliteQuery: (sql: string) =>
+    invoke<{ columns: string[]; rows: string[][] }>("run_readonly_sqlite_query", { sql }),
+  writeProjectFilesBatch: (
+    folderPath: string,
+    files: { relative_path: string; content: string }[],
+    overwriteExisting: boolean
+  ) =>
+    invoke<{
+      project_folder_path: string;
+      created_dirs: string[];
+      created_files: string[];
+      skipped_existing_files: string[];
+    }>("write_project_files_batch", { folderPath, files, overwriteExisting }),
+  listPortfolioItems: () => invoke<PortfolioItem[]>("list_portfolio_items"),
+  savePortfolioItem: (input: {
+    id?: string | null;
+    project_id?: string | null;
+    title: string;
+    slug: string;
+    category: string;
+    summary: string;
+    tech_stack: string[];
+    live_url: string;
+    repo_url: string;
+    metrics_highlight: string;
+    featured: boolean;
+    published: boolean;
+  }) => invoke<PortfolioItem>("save_portfolio_item", { input }),
+  deletePortfolioItem: (id: string) => invoke<void>("delete_portfolio_item", { id }),
+  runHostingCommand: (folderPath: string, provider: string, action: string) =>
+    invoke<{ command_label: string; success: boolean; stdout: string; stderr: string }>(
+      "run_hosting_command",
+      { folderPath, provider, action }
+    ),
+  installCliTool: (tool: string) =>
+    invoke<{
+      command_label: string;
+      exit_code: number;
+      success: boolean;
+      stdout: string;
+      stderr: string;
+      duration_ms: number;
+    }>("install_cli_tool", { tool }),
+  runUserTerminalCommand: (shell: "powershell" | "cmd" | "gitbash", cwd: string, command: string) =>
+    invoke<{
+      command_label: string;
+      exit_code: number;
+      success: boolean;
+      stdout: string;
+      stderr: string;
+      duration_ms: number;
+    }>("run_user_terminal_command", { shell, cwd, command }),
+  launchExternalTerminal: (shell: "powershell" | "cmd" | "gitbash", cwd: string) =>
+    invoke<void>("launch_external_terminal", { shell, cwd }),
+  listWorkflowBoards: () =>
+    invoke<
+      {
+        id: string;
+        project_id: string | null;
+        name: string;
+        description: string;
+        nodes_json: string;
+        edges_json: string;
+        last_analysis_json: string;
+        created_at: string;
+        updated_at: string;
+      }[]
+    >("list_workflow_boards"),
+  saveWorkflowBoard: (input: {
+    id?: string | null;
+    projectId: string | null;
+    name: string;
+    description: string;
+    nodesJson: string;
+    edgesJson: string;
+    lastAnalysisJson: string;
+  }) =>
+    invoke<{
+      id: string;
+      project_id: string | null;
+      name: string;
+      description: string;
+      nodes_json: string;
+      edges_json: string;
+      last_analysis_json: string;
+      created_at: string;
+      updated_at: string;
+    }>("save_workflow_board", input),
+  deleteWorkflowBoard: (id: string) => invoke<void>("delete_workflow_board", { id }),
+  listProjectEnvVars: (projectId: string) =>
+    invoke<
+      {
+        id: string;
+        project_id: string;
+        environment: "dev" | "staging" | "prod";
+        var_key: string;
+        var_value: string;
+        is_secret: boolean;
+        updated_at: string;
+      }[]
+    >("list_project_env_vars", { projectId }),
+  saveProjectEnvVar: (input: {
+    projectId: string;
+    environment: "dev" | "staging" | "prod";
+    varKey: string;
+    varValue: string;
+    isSecret: boolean;
+  }) => invoke<void>("save_project_env_var", input),
+  deleteProjectEnvVar: (id: string) => invoke<void>("delete_project_env_var", { id }),
+  startMockServer: (
+    port: number,
+    endpoints: { method: string; path: string; status: number; body: string }[]
+  ) => invoke<string>("start_mock_server", { port, endpoints }),
+  stopMockServer: () => invoke<void>("stop_mock_server"),
+  getMockServerStatus: () => invoke<string | null>("get_mock_server_status"),
+  runInfraReadonlyCommand: (action: "docker_ps" | "docker_compose_ps" | "kubectl_pods" | "kubectl_svc", folderPath = "") =>
+    invoke<{ command_label: string; success: boolean; stdout: string; stderr: string }>(
+      "run_infra_readonly_command",
+      { action, folderPath }
+    ),
+  setDiscordPresence: (clientId: string, details: string, state: string, largeImage?: string) =>
+    invoke<boolean>("set_discord_presence", { clientId, details, state, largeImage }),
+  clearDiscordPresence: () => invoke<void>("clear_discord_presence"),
+  // Billing & Payment Links
+  setBillingCredentials: (provider: "cashfree" | "razorpay" | "stripe" | "resend", secretValue: string) =>
+    invoke<void>("set_billing_credentials", { provider, secretValue }),
+  checkBillingCredentials: (provider: "cashfree" | "razorpay" | "stripe" | "resend") =>
+    invoke<boolean>("check_billing_credentials", { provider }),
+  listPaymentLinks: (projectId?: string) =>
+    invoke<
+      {
+        id: string;
+        project_id: string | null;
+        project_name: string | null;
+        client_id: string | null;
+        provider: "cashfree" | "razorpay" | "stripe";
+        external_id: string;
+        short_url: string;
+        amount: number;
+        currency: string;
+        description: string;
+        customer_name: string;
+        customer_email: string;
+        status: string;
+        recorded_payment_id: string | null;
+        created_at: string;
+        updated_at: string;
+      }[]
+    >("list_payment_links", { projectId: projectId ?? null }),
+  createPaymentLink: (input: {
+    project_id: string | null;
+    client_id: string | null;
+    provider: "cashfree" | "razorpay" | "stripe";
+    amount: number;
+    currency: string;
+    description: string;
+    customer_name: string;
+    customer_email: string;
+  }) =>
+    invoke<{
+      id: string;
+      short_url: string;
+      status: string;
+      external_id: string;
+    }>("create_payment_link", { input }),
+  checkPaymentLinkStatus: (linkId: string) =>
+    invoke<{
+      id: string;
+      status: string;
+      recorded_payment_id: string | null;
+    }>("check_payment_link_status", { linkId }),
+  sendResendEmail: (toEmail: string, subject: string, htmlBody: string) =>
+    invoke<string>("send_resend_email", { toEmail, subject, htmlBody }),
+  // Git & GitHub Tree + Actions
+  getProjectGitGraph: (folderPath: string) =>
+    invoke<{
+      is_repo: boolean;
+      graph_lines: string[];
+      branches: string[];
+      remotes: string[];
+      stashes: string[];
+      pull_requests: { number: number; title: string; state: string; url: string; headRefName?: string }[];
+    }>("get_project_git_graph", { folderPath }),
+  runGitAction: (
+    folderPath: string,
+    action:
+      | "init"
+      | "stage_all"
+      | "commit"
+      | "pull"
+      | "push"
+      | "create_branch"
+      | "checkout"
+      | "stash"
+      | "stash_pop"
+      | "gh_pr_create"
+      | "gh_repo_view",
+    arg?: string
+  ) =>
+    invoke<{ command_label: string; success: boolean; stdout: string; stderr: string }>(
+      "run_git_action",
+      { folderPath, action, arg }
+    ),
 };
