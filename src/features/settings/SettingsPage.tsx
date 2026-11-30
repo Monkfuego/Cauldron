@@ -37,6 +37,21 @@ export const SettingsPage: React.FC = () => {
   const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
   const [checkingCli, setCheckingCli] = useState(false);
   const [installingCli, setInstallingCli] = useState<string | null>(null);
+  const [configuredKeyProviders, setConfiguredKeyProviders] = useState<string[]>([]);
+  const [aiUsage, setAiUsage] = useState<Awaited<ReturnType<typeof api.getAiUsageSummary>> | null>(null);
+
+  const refreshAiInventoryAndUsage = async () => {
+    const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
+    try {
+      const checks = await Promise.all(
+        providers.map(async (p) => ((await api.checkAiApiKey(p).catch(() => false)) ? p : null))
+      );
+      setConfiguredKeyProviders(checks.filter((x): x is NonNullable<typeof x> => x !== null));
+    } catch {
+      // Ignore
+    }
+    api.getAiUsageSummary().then(setAiUsage).catch(() => {});
+  };
 
   const refreshCliStatus = async (force = false) => {
     setCheckingCli(true);
@@ -52,19 +67,13 @@ export const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     refreshCliStatus();
+    refreshAiInventoryAndUsage();
   }, []);
 
   const formRef = useRef(form);
   const autoSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hydratedRef = useRef(false);
-
-  useEffect(() => {
-    if (!hydratedRef.current) {
-      setForm(settings);
-      formRef.current = settings;
-      hydratedRef.current = true;
-    }
-  }, [settings]);
+  const lastSavedJsonRef = useRef("");
 
   const toSettingsPayload = (f: typeof form) => ({
     theme: f.theme,
@@ -79,14 +88,52 @@ export const SettingsPage: React.FC = () => {
     discord_client_id: (f.discord_client_id ?? "").trim(),
   });
 
-  // Auto-persist Settings changes to Zustand + SQLite so leaving the page never loses edits
+  // Always hydrate directly from SQLite before enabling auto-save so defaultSettings never overwrite saved values
+  useEffect(() => {
+    let active = true;
+    api
+      .getAppSettings()
+      .then((raw) => {
+        if (!active) return;
+        const merged = {
+          ...settings,
+          theme: (raw.theme === "light" ? "light" : "dark") as "dark" | "light",
+          default_currency: raw.default_currency || settings.default_currency,
+          workspace_root: raw.workspace_root ?? settings.workspace_root,
+          ai_provider: (raw.ai_provider as typeof settings.ai_provider) || settings.ai_provider,
+          ai_model: raw.ai_model || settings.ai_model,
+          ai_base_url: raw.ai_base_url || settings.ai_base_url,
+          confirm_before_external_ai: raw.confirm_before_external_ai !== "false",
+          sidebar_collapsed: raw.sidebar_collapsed === "true",
+          discord_rpc_enabled: raw.discord_rpc_enabled === "true",
+          discord_client_id: raw.discord_client_id ?? settings.discord_client_id ?? "",
+        };
+        lastSavedJsonRef.current = JSON.stringify(toSettingsPayload(merged));
+        setForm(merged);
+        formRef.current = merged;
+        setSettings(merged);
+        hydratedRef.current = true;
+      })
+      .catch(() => {
+        hydratedRef.current = true;
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Auto-persist Settings changes only after hydration and only when values actually changed from SQLite
   useEffect(() => {
     formRef.current = form;
     if (!hydratedRef.current) return;
+    const payload = toSettingsPayload(form);
+    const json = JSON.stringify(payload);
+    if (json === lastSavedJsonRef.current) return;
     if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
     autoSaveTimerRef.current = setTimeout(() => {
+      lastSavedJsonRef.current = json;
       setSettings(form);
-      api.updateAppSettings(toSettingsPayload(form)).catch(() => {});
+      api.updateAppSettings(payload).catch(() => {});
     }, 350);
     return () => {
       if (autoSaveTimerRef.current) clearTimeout(autoSaveTimerRef.current);
@@ -95,9 +142,14 @@ export const SettingsPage: React.FC = () => {
 
   useEffect(() => {
     return () => {
+      if (!hydratedRef.current) return;
       const latest = formRef.current;
+      const payload = toSettingsPayload(latest);
+      const json = JSON.stringify(payload);
+      if (json === lastSavedJsonRef.current) return;
+      lastSavedJsonRef.current = json;
       setSettings(latest);
-      api.updateAppSettings(toSettingsPayload(latest)).catch(() => {});
+      api.updateAppSettings(payload).catch(() => {});
     };
   }, []);
 
@@ -106,7 +158,8 @@ export const SettingsPage: React.FC = () => {
       .checkAiApiKey(form.ai_provider)
       .then(setHasKey)
       .catch(() => setHasKey(false));
-  }, [form.ai_provider]);
+    refreshAiInventoryAndUsage();
+  }, [form.ai_provider, hasKey]);
 
   const handleBrowseWorkspace = async () => {
     try {
@@ -177,7 +230,9 @@ export const SettingsPage: React.FC = () => {
         setApiKeyInput("");
         setHasKey(true);
       }
-      const msg = await api.testAiConnection(form.ai_provider, form.ai_model, form.ai_base_url);
+      const msg = await api.testAiConnection(form.ai_provider, form.ai_model.trim(), form.ai_base_url.trim());
+      setSettings(form);
+      await refreshAiInventoryAndUsage();
       addToast({ type: "success", title: "AI Connection Verified", description: msg });
     } catch (err) {
       addToast({ type: "error", title: "AI Connection Failed", description: String(err) });
@@ -316,12 +371,35 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Model</label>
+            <label className="block text-xs font-medium mb-1.5">Model (API ID, no spaces)</label>
             <Input
+              list="cauldron-ai-models"
               value={form.ai_model}
               onChange={(e) => setForm({ ...form, ai_model: e.target.value })}
               placeholder="gpt-4o-mini"
             />
+            <datalist id="cauldron-ai-models">
+              {form.ai_provider === "gemini" ? (
+                <>
+                  <option value="gemini-2.5-flash" />
+                  <option value="gemini-2.5-pro" />
+                  <option value="gemini-2.0-flash" />
+                </>
+              ) : form.ai_provider === "anthropic" ? (
+                <>
+                  <option value="claude-sonnet-4-20250514" />
+                  <option value="claude-3-5-haiku-20241022" />
+                </>
+              ) : (
+                <>
+                  <option value="gpt-4o-mini" />
+                  <option value="gpt-4o" />
+                  <option value="gpt-4.1-mini" />
+                  <option value="gpt-4.1" />
+                  <option value="o4-mini" />
+                </>
+              )}
+            </datalist>
           </div>
 
           <div>
@@ -370,6 +448,123 @@ export const SettingsPage: React.FC = () => {
           <Shield className="w-3.5 h-3.5 text-[var(--text-muted)]" />
           Require explicit confirmation before sending project context to external AI providers
         </label>
+      </Card>
+
+      {/* Configured Models & Token Usage */}
+      <Card className="p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            <KeyRound className="w-3.5 h-3.5" />
+            Configured AI Tokens &amp; Model Usage
+          </div>
+          <div className="flex items-center gap-2">
+            {aiUsage && (
+              <span className="font-mono text-[11px] text-[var(--text-muted)]">
+                {aiUsage.total_calls} calls · {aiUsage.total_tokens.toLocaleString()} tokens
+              </span>
+            )}
+            <Button size="sm" variant="outline" onClick={refreshAiInventoryAndUsage}>
+              <RefreshCw className="w-3 h-3" />
+              Refresh
+            </Button>
+          </div>
+        </div>
+
+        {/* Providers that actually have an API token stored */}
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[var(--text-muted)]">
+            Providers with Stored API Keys ({configuredKeyProviders.length})
+          </div>
+          {configuredKeyProviders.length === 0 ? (
+            <div className="p-3 rounded-[4px] bg-[var(--bg)] border border-[var(--border)] text-xs text-[var(--text-muted)]">
+              No API tokens configured yet. Paste a key above and click Test Connection or Save Settings.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              {configuredKeyProviders.map((prov) => {
+                const isActive = form.ai_provider === prov;
+                const def = PROVIDER_DEFAULTS[prov];
+                const displayModel = isActive ? form.ai_model : def?.model ?? prov;
+                return (
+                  <div
+                    key={prov}
+                    className={`p-3 rounded-[4px] border text-xs space-y-1.5 ${
+                      isActive
+                        ? "bg-[#8B5CF6]/10 border-[#8B5CF6]/40"
+                        : "bg-[var(--bg)] border-[var(--border)]"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold flex items-center gap-1.5 capitalize">
+                        <ServiceLogo name={prov === "openai_compatible" ? "ollama" : prov} className="w-3.5 h-3.5" />
+                        {prov.replace("_", " ")}
+                      </span>
+                      <Badge variant="success">Key Ready</Badge>
+                    </div>
+                    <div className="font-mono text-[10px] text-[var(--text-muted)] truncate">{displayModel}</div>
+                    {!isActive && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm({
+                            ...form,
+                            ai_provider: prov as typeof form.ai_provider,
+                            ai_model: def?.model ?? form.ai_model,
+                            ai_base_url: def?.baseUrl ?? form.ai_base_url,
+                          })
+                        }
+                        className="text-[11px] text-[#A78BFA] hover:underline cursor-pointer"
+                      >
+                        Switch to {prov}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Usage by Model Table */}
+        <div className="space-y-1.5 pt-2 border-t border-[var(--border)]">
+          <div className="text-[11px] font-medium text-[var(--text-muted)]">Tracked Model Usage (SQLite)</div>
+          {!aiUsage || aiUsage.by_model.length === 0 ? (
+            <div className="text-xs text-[var(--text-muted)] py-2">
+              No AI completions logged yet. Run Test Connection or use Code Studio / Architect to track token usage.
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--border)] text-[10px] font-mono uppercase text-[var(--text-muted)]">
+                    <th className="py-1.5 pr-3">Provider</th>
+                    <th className="py-1.5 pr-3">Model</th>
+                    <th className="py-1.5 pr-3">Requests</th>
+                    <th className="py-1.5 pr-3">Total Tokens</th>
+                    <th className="py-1.5">Last Used</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {aiUsage.by_model.map((row) => (
+                    <tr key={`${row.provider}_${row.model}`} className="border-b border-[var(--border)]/50">
+                      <td className="py-1.5 pr-3 capitalize flex items-center gap-1.5">
+                        <ServiceLogo
+                          name={row.provider === "openai_compatible" ? "ollama" : row.provider}
+                          className="w-3.5 h-3.5"
+                        />
+                        {row.provider}
+                      </td>
+                      <td className="py-1.5 pr-3 font-mono text-[11px]">{row.model}</td>
+                      <td className="py-1.5 pr-3 font-mono tabular-nums">{row.calls}</td>
+                      <td className="py-1.5 pr-3 font-mono tabular-nums">{row.total_tokens.toLocaleString()}</td>
+                      <td className="py-1.5 text-[11px] text-[var(--text-muted)]">{row.last_used_at}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       </Card>
 
       {/* Cloud & Tool Integrations (GCP, Oracle OCI, Vercel, Netlify, Newman, Git) */}

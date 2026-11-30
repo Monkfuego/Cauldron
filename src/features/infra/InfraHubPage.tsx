@@ -1,12 +1,18 @@
 import React, { useEffect, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
+  AlertTriangle,
   Box,
   Cloud,
   Container,
   Copy,
+  FolderOpen,
   FolderPlus,
+  HelpCircle,
   Layers,
+  Play,
   RefreshCw,
+  Search,
   Server,
 } from "lucide-react";
 import { api } from "@/services/api";
@@ -15,24 +21,32 @@ import {
   CLOUD_PROVIDER_SPECS,
 } from "@/services/integrations/cloudProviders";
 import {
+  DEVOPS_HELPBOOK,
+  DOCKER_GUIDED_STEPS,
+  KUBERNETES_GUIDED_STEPS,
+} from "@/services/infra/devopsHelpbookCatalog";
+import {
   DOCKER_TEMPLATES,
   K8S_TEMPLATES,
   MESSAGE_QUEUES_CATALOG,
 } from "@/services/infra/infraCatalog";
 import { useAppStore } from "@/stores/useAppStore";
 import type { Project } from "@/types";
-import { Badge, Button, Card, Select } from "@/components/ui/Primitives";
+import { Badge, Button, Card, Input, Select } from "@/components/ui/Primitives";
 import { ServiceLogo } from "@/components/ui/ServiceLogos";
 
-type InfraTab = "docker" | "kubernetes" | "queues" | "cloud_compare";
+type InfraTab = "docker" | "kubernetes" | "queues" | "cloud_compare" | "helpbook";
 
 export const InfraHubPage: React.FC = () => {
   const { addToast } = useAppStore();
   const [tab, setTab] = useState<InfraTab>("docker");
   const [projects, setProjects] = useState<Project[]>([]);
   const [targetProjectId, setTargetProjectId] = useState("");
+  const [customFolder, setCustomFolder] = useState("");
   const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
   const [liveOutput, setLiveOutput] = useState<{ label: string; ok: boolean; text: string } | null>(null);
+  const [helpSearch, setHelpSearch] = useState("");
+  const [helpToolFilter, setHelpToolFilter] = useState<"all" | "docker" | "kubernetes">("all");
 
   const load = () => {
     api
@@ -52,24 +66,53 @@ export const InfraHubPage: React.FC = () => {
   }, []);
 
   const selectedProject = projects.find((p) => p.id === targetProjectId);
+  const targetFolder = customFolder.trim() || selectedProject?.folder_path || "";
+
+  const browseAnyFolder = async () => {
+    try {
+      const dir = await open({ directory: true, title: "Select Any Target Folder for Docker / K8s" });
+      if (typeof dir === "string" && dir.trim()) {
+        setCustomFolder(dir);
+        addToast({ type: "success", title: "Target folder set", description: dir });
+      }
+    } catch (err) {
+      addToast({ type: "error", title: "Folder picker failed", description: String(err) });
+    }
+  };
+
+  const runInfraCmd = async (
+    action: Parameters<typeof api.runInfraReadonlyCommand>[0],
+    label: string
+  ) => {
+    try {
+      const res = await api.runInfraReadonlyCommand(action, targetFolder);
+      setLiveOutput({
+        label: res.command_label,
+        ok: res.success,
+        text: (res.stdout || res.stderr || "(no output)").trim(),
+      });
+    } catch (err) {
+      setLiveOutput({ label, ok: false, text: String(err) });
+    }
+  };
 
   const writeFiles = async (files: { relative_path: string; content: string }[]) => {
-    if (!selectedProject?.folder_path) {
+    if (!targetFolder) {
       addToast({
         type: "warning",
-        title: "No local folder for selected project",
-        description: "Initialize a folder in Projects -> Files tab first.",
+        title: "No target folder selected",
+        description: "Pick a project with a folder or click 'Browse Any Folder...' first.",
       });
       return;
     }
-    const res = await api.writeProjectFilesBatch(selectedProject.folder_path, files, false);
+    const res = await api.writeProjectFilesBatch(targetFolder, files, false);
     addToast({
       type: "success",
       title: `Wrote ${res.created_files.length} file(s)`,
       description:
         res.skipped_existing_files.length > 0
           ? `Skipped ${res.skipped_existing_files.length} existing`
-          : selectedProject.folder_path,
+          : targetFolder,
     });
   };
 
@@ -86,8 +129,15 @@ export const InfraHubPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
-          <Select className="w-56" value={targetProjectId} onChange={(e) => setTargetProjectId(e.target.value)}>
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            className="w-56"
+            value={targetProjectId}
+            onChange={(e) => {
+              setTargetProjectId(e.target.value);
+              setCustomFolder("");
+            }}
+          >
             {projects.length === 0 && <option value="">No projects yet</option>}
             {projects.map((p) => (
               <option key={p.id} value={p.id}>
@@ -95,11 +145,30 @@ export const InfraHubPage: React.FC = () => {
               </option>
             ))}
           </Select>
+          <Button size="sm" variant="secondary" onClick={browseAnyFolder}>
+            <FolderOpen className="w-3.5 h-3.5" />
+            Browse Any Folder...
+          </Button>
           <Button size="sm" variant="outline" onClick={load}>
             <RefreshCw className="w-3.5 h-3.5" />
           </Button>
         </div>
       </div>
+
+      {targetFolder && (
+        <div className="px-3 py-1.5 rounded-[4px] bg-[var(--surface)] border border-[var(--border)] flex items-center justify-between text-[11px] font-mono text-[var(--text-muted)]">
+          <span className="truncate">Active Target Folder: {targetFolder}</span>
+          {customFolder && (
+            <button
+              type="button"
+              onClick={() => setCustomFolder("")}
+              className="text-[#A78BFA] hover:underline cursor-pointer shrink-0 ml-2"
+            >
+              Use Project Folder
+            </button>
+          )}
+        </div>
+      )}
 
       {/* CLI Status Strip */}
       <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -129,32 +198,27 @@ export const InfraHubPage: React.FC = () => {
       {/* Live Docker & K8s Inspection */}
       <Card className="p-3 space-y-2 text-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-semibold">Live Runtime Inspector (Read-Only)</span>
+          <span className="font-semibold">Live Docker &amp; Kubernetes Runner</span>
           <div className="flex flex-wrap gap-1.5">
             {(
               [
                 { id: "docker_ps", label: "docker ps" },
-                { id: "docker_compose_ps", label: "docker compose ps" },
-                { id: "kubectl_pods", label: "kubectl get pods -A" },
-                { id: "kubectl_svc", label: "kubectl get svc -A" },
+                { id: "docker_images", label: "docker images" },
+                { id: "docker_compose_ps", label: "compose ps" },
+                { id: "docker_compose_up", label: "compose up -d" },
+                { id: "docker_compose_down", label: "compose down" },
+                { id: "kubectl_context", label: "k8s context" },
+                { id: "kubectl_nodes", label: "k8s nodes" },
+                { id: "kubectl_pods", label: "k8s pods -A" },
+                { id: "kubectl_svc", label: "k8s svc -A" },
+                { id: "kubectl_events", label: "k8s events" },
               ] as const
             ).map((cmd) => (
               <Button
                 key={cmd.id}
                 size="sm"
                 variant="outline"
-                onClick={async () => {
-                  try {
-                    const res = await api.runInfraReadonlyCommand(cmd.id, selectedProject?.folder_path ?? "");
-                    setLiveOutput({
-                      label: res.command_label,
-                      ok: res.success,
-                      text: (res.stdout || res.stderr || "(no output)").trim(),
-                    });
-                  } catch (err) {
-                    setLiveOutput({ label: cmd.label, ok: false, text: String(err) });
-                  }
-                }}
+                onClick={() => runInfraCmd(cmd.id, cmd.label)}
               >
                 {cmd.label}
               </Button>
@@ -175,17 +239,18 @@ export const InfraHubPage: React.FC = () => {
       </Card>
 
       {/* Tabs */}
-      <div className="flex items-center gap-1 border-b border-[var(--border)] pb-1">
+      <div className="flex flex-wrap items-center gap-1 border-b border-[var(--border)] pb-1">
         {[
-          { id: "docker", label: "1. Docker & Compose", icon: <Box className="w-3.5 h-3.5" /> },
-          { id: "kubernetes", label: "2. Kubernetes (K8s)", icon: <Server className="w-3.5 h-3.5" /> },
-          { id: "queues", label: "3. Message Queues & Streaming", icon: <Layers className="w-3.5 h-3.5" /> },
-          { id: "cloud_compare", label: "4. AWS vs GCP vs Oracle OCI", icon: <Cloud className="w-3.5 h-3.5" /> },
+          { id: "docker", label: "1. Docker & Step-by-Step", icon: <Box className="w-3.5 h-3.5" /> },
+          { id: "kubernetes", label: "2. Kubernetes & Step-by-Step", icon: <Server className="w-3.5 h-3.5" /> },
+          { id: "helpbook", label: "3. What To Do When... (Helpbook)", icon: <HelpCircle className="w-3.5 h-3.5" /> },
+          { id: "queues", label: "4. Message Queues & Streaming", icon: <Layers className="w-3.5 h-3.5" /> },
+          { id: "cloud_compare", label: "5. AWS vs GCP vs Oracle OCI", icon: <Cloud className="w-3.5 h-3.5" /> },
         ].map((t) => (
           <button
             key={t.id}
             onClick={() => setTab(t.id as InfraTab)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-[4px] text-xs font-medium cursor-pointer ${
               tab === t.id
                 ? "bg-[var(--accent)] text-[var(--primary)]"
                 : "text-[var(--text-muted)] hover:text-[var(--text)]"
@@ -199,15 +264,50 @@ export const InfraHubPage: React.FC = () => {
 
       {/* DOCKER TAB */}
       {tab === "docker" && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {DOCKER_TEMPLATES.map((tpl) => (
-            <Card key={tpl.id} className="p-4 space-y-3 text-xs">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-sm font-semibold">{tpl.name}</div>
-                  <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{tpl.useCase}</div>
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+            {DOCKER_GUIDED_STEPS.map((st) => (
+              <Card key={st.step} className="p-3 text-xs flex flex-col justify-between gap-2">
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[#8B5CF6]/15 text-[#C4B5FD]">
+                    STEP {st.step}
+                  </span>
+                  <div className="font-semibold text-[var(--text)]">{st.title}</div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">{st.whatItDoes}</p>
                 </div>
-                <Button size="sm" onClick={() => writeFiles(tpl.files)} disabled={!selectedProject?.folder_path}>
+                <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-[var(--border)]">
+                  <code className="font-mono text-[10px] text-[#2DD4BF] truncate">{st.command}</code>
+                  {st.actionId && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        runInfraCmd(
+                          st.actionId as Parameters<typeof api.runInfraReadonlyCommand>[0],
+                          st.command
+                        )
+                      }
+                    >
+                      <Play className="w-3 h-3" />
+                    </Button>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {DOCKER_TEMPLATES.map((tpl) => (
+              <Card key={tpl.id} className="p-4 space-y-3 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-semibold flex items-center gap-1.5">
+                      <ServiceLogo name="docker" className="w-4 h-4" />
+                      {tpl.name}
+                    </div>
+                    <div className="text-[11px] text-[var(--text-muted)] mt-0.5">{tpl.useCase}</div>
+                  </div>
+                  <Button size="sm" onClick={() => writeFiles(tpl.files)} disabled={!targetFolder}>
                   <FolderPlus className="w-3.5 h-3.5" />
                   Write to Project
                 </Button>
@@ -233,24 +333,72 @@ export const InfraHubPage: React.FC = () => {
               ))}
             </Card>
           ))}
+          </div>
         </div>
       )}
 
       {/* KUBERNETES TAB */}
       {tab === "kubernetes" && (
         <div className="space-y-4">
-          <Card className="p-4 text-xs grid grid-cols-1 md:grid-cols-3 gap-3">
-            <div className="p-3 rounded bg-[var(--bg)] border border-[var(--border)]">
-              <div className="font-semibold">Docker Compose</div>
-              <div className="text-[var(--text-muted)] mt-1">Best for local dev & single-VPS deployments (&lt;5 services).</div>
-            </div>
-            <div className="p-3 rounded bg-[var(--bg)] border border-[var(--border)]">
-              <div className="font-semibold">Cloud Run / Serverless</div>
+          <div className="grid grid-cols-1 md:grid-cols-5 gap-2.5">
+            {KUBERNETES_GUIDED_STEPS.map((st) => (
+              <Card key={st.step} className="p-3 text-xs flex flex-col justify-between gap-2">
+                <div className="space-y-1">
+                  <span className="font-mono text-[10px] px-1.5 py-0.5 rounded-[4px] bg-[#8B5CF6]/15 text-[#C4B5FD]">
+                    STEP {st.step}
+                  </span>
+                  <div className="font-semibold text-[var(--text)]">{st.title}</div>
+                  <p className="text-[11px] text-[var(--text-muted)] leading-snug">{st.whatItDoes}</p>
+                </div>
+                <div className="flex items-center justify-between gap-1 pt-1.5 border-t border-[var(--border)]">
+                  <code className="font-mono text-[10px] text-[#2DD4BF] truncate">{st.command}</code>
+                  {st.actionId && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        runInfraCmd(
+                          st.actionId as Parameters<typeof api.runInfraReadonlyCommand>[0],
+                          st.command
+                        )
+                      }
+                    >
+                      <Play className="w-3 h-3" />
+                    </Button>
+                  )}
+                </div>
+              </Card>
+            ))}
+          </div>
+          <Card className="p-3.5 text-xs grid grid-cols-1 md:grid-cols-3 gap-2.5">
+            <button
+              type="button"
+              onClick={() => setTab("docker")}
+              className="p-3 rounded-[4px] bg-[var(--bg)] border border-[var(--border)] hover:border-[var(--primary)] text-left cursor-pointer transition-colors"
+            >
+              <div className="font-semibold flex items-center gap-1.5">
+                <ServiceLogo name="docker" className="w-3.5 h-3.5" />
+                Docker Compose
+              </div>
+              <div className="text-[var(--text-muted)] mt-1">Best for local dev &amp; single-VPS deployments (&lt;5 services).</div>
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("cloud_compare")}
+              className="p-3 rounded-[4px] bg-[var(--bg)] border border-[var(--border)] hover:border-[var(--primary)] text-left cursor-pointer transition-colors"
+            >
+              <div className="font-semibold flex items-center gap-1.5">
+                <ServiceLogo name="gcp" className="w-3.5 h-3.5" />
+                Cloud Run / Serverless
+              </div>
               <div className="text-[var(--text-muted)] mt-1">Best for stateless APIs with zero cluster ops and scale-to-zero.</div>
-            </div>
-            <div className="p-3 rounded bg-[var(--bg)] border border-[var(--border)]">
-              <div className="font-semibold text-[var(--primary)]">Kubernetes (GKE / EKS / OKE)</div>
-              <div className="text-[var(--text-muted)] mt-1">Best for multi-service workloads needing custom HPA, sidecars, GPU scheduling, and multi-cloud portability.</div>
+            </button>
+            <div className="p-3 rounded-[4px] bg-[var(--bg)] border border-[var(--primary)]/50">
+              <div className="font-semibold text-[#A78BFA] flex items-center gap-1.5">
+                <ServiceLogo name="kubernetes" className="w-3.5 h-3.5" />
+                Kubernetes (GKE / EKS / OKE)
+              </div>
+              <div className="text-[var(--text-muted)] mt-1">Best for multi-service workloads needing custom HPA, sidecars &amp; GPU scheduling.</div>
             </div>
           </Card>
 
@@ -261,7 +409,7 @@ export const InfraHubPage: React.FC = () => {
                   <div className="text-sm font-semibold">{tpl.name}</div>
                   <div className="text-[11px] text-[var(--text-muted)]">{tpl.description}</div>
                 </div>
-                <Button size="sm" onClick={() => writeFiles(tpl.files)} disabled={!selectedProject?.folder_path}>
+                <Button size="sm" onClick={() => writeFiles(tpl.files)} disabled={!targetFolder}>
                   <FolderPlus className="w-3.5 h-3.5" />
                   Write k8s/ Manifests
                 </Button>
@@ -295,7 +443,7 @@ export const InfraHubPage: React.FC = () => {
                 </div>
                 <Button
                   size="sm"
-                  disabled={!selectedProject?.folder_path}
+                  disabled={!targetFolder}
                   onClick={() =>
                     writeFiles([
                       { relative_path: mq.starterCodePath, content: mq.starterCode },
@@ -364,6 +512,84 @@ export const InfraHubPage: React.FC = () => {
                       <div className="text-[10px] text-emerald-500">{srv.freeTierOrNotes}</div>
                     </div>
                   ))}
+                </div>
+              </Card>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* HELPBOOK TAB */}
+      {tab === "helpbook" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2" />
+              <Input
+                className="pl-8"
+                value={helpSearch}
+                onChange={(e) => setHelpSearch(e.target.value)}
+                placeholder="Search problem (e.g. CrashLoopBackOff, port, cache, logs, rollback)..."
+              />
+            </div>
+            {(["all", "docker", "kubernetes"] as const).map((f) => (
+              <button
+                key={f}
+                type="button"
+                onClick={() => setHelpToolFilter(f)}
+                className={`px-2.5 py-1 rounded-[4px] text-xs font-medium border cursor-pointer capitalize ${
+                  helpToolFilter === f
+                    ? "bg-[#8B5CF6]/15 text-[#C4B5FD] border-[#8B5CF6]/40"
+                    : "bg-[var(--surface)] text-[var(--text-muted)] border-[var(--border)]"
+                }`}
+              >
+                {f}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {DEVOPS_HELPBOOK.filter(
+              (h) =>
+                (h.tool === "docker" || h.tool === "kubernetes") &&
+                (helpToolFilter === "all" || h.tool === helpToolFilter) &&
+                (!helpSearch.trim() ||
+                  `${h.problem} ${h.symptom} ${h.why} ${h.fixCommand}`.toLowerCase().includes(helpSearch.toLowerCase()))
+            ).map((entry) => (
+              <Card key={entry.id} className="p-4 space-y-2.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="font-semibold text-sm text-[var(--text)] flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    {entry.problem}
+                  </div>
+                  <Badge variant="info" className="gap-1">
+                    <ServiceLogo name={entry.tool} className="w-3 h-3" />
+                    {entry.tool}
+                  </Badge>
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  <span className="font-semibold text-[var(--text)]">Symptom:</span> {entry.symptom}
+                </div>
+                <div className="text-[11px] text-[var(--text-muted)]">
+                  <span className="font-semibold text-[var(--text)]">Why:</span> {entry.why}
+                </div>
+                <ol className="list-decimal list-inside space-y-1 text-[11px] text-[var(--text-muted)]">
+                  {entry.steps.map((s, i) => (
+                    <li key={i}>{s}</li>
+                  ))}
+                </ol>
+                <div className="p-2 rounded-[4px] bg-[var(--bg)] border border-[var(--border)] font-mono text-[10px] flex items-center justify-between gap-2">
+                  <span className="truncate text-[#2DD4BF]">{entry.fixCommand}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(entry.fixCommand);
+                      addToast({ type: "success", title: "Copied fix command" });
+                    }}
+                    className="text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer shrink-0"
+                  >
+                    <Copy className="w-3 h-3" />
+                  </button>
                 </div>
               </Card>
             ))}

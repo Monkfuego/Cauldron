@@ -714,8 +714,12 @@ pub fn run_hosting_command(
     let label = format!("{bin} {}", args.join(" "));
     #[cfg(target_os = "windows")]
     let mut cmd = {
+        let fresh_path = crate::commands::ai_fs_commands::resolve_fresh_windows_path();
         let mut c = std::process::Command::new("cmd");
         c.arg("/C").arg(bin).args(&args);
+        if !fresh_path.is_empty() {
+            c.env("PATH", fresh_path);
+        }
         c
     };
     #[cfg(not(target_os = "windows"))]
@@ -1080,17 +1084,27 @@ pub fn get_mock_server_status() -> Option<String> {
 pub fn run_infra_readonly_command(action: String, folder_path: String) -> Result<CloudActionOutput, String> {
     let (bin, args): (&str, Vec<&str>) = match action.as_str() {
         "docker_ps" => ("docker", vec!["ps", "--format", "table {{.Names}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}"]),
+        "docker_images" => ("docker", vec!["images", "--format", "table {{.Repository}}\t{{.Tag}}\t{{.Size}}"]),
         "docker_compose_ps" => ("docker", vec!["compose", "ps"]),
+        "docker_compose_up" => ("docker", vec!["compose", "up", "-d"]),
+        "docker_compose_down" => ("docker", vec!["compose", "down"]),
+        "kubectl_context" => ("kubectl", vec!["config", "current-context"]),
+        "kubectl_nodes" => ("kubectl", vec!["get", "nodes"]),
         "kubectl_pods" => ("kubectl", vec!["get", "pods", "-A"]),
         "kubectl_svc" => ("kubectl", vec!["get", "svc", "-A"]),
-        _ => return Err(format!("Unsupported infra inspection action '{action}'")),
+        "kubectl_events" => ("kubectl", vec!["get", "events", "-A", "--sort-by=.lastTimestamp"]),
+        _ => return Err(format!("Unsupported infra action '{action}'")),
     };
 
     let label = format!("{bin} {}", args.join(" "));
     #[cfg(target_os = "windows")]
     let mut cmd = {
+        let fresh_path = crate::commands::ai_fs_commands::resolve_fresh_windows_path();
         let mut c = std::process::Command::new("cmd");
         c.arg("/C").arg(bin).args(&args);
+        if !fresh_path.is_empty() {
+            c.env("PATH", fresh_path);
+        }
         c
     };
     #[cfg(not(target_os = "windows"))]
@@ -1114,6 +1128,68 @@ pub fn run_infra_readonly_command(action: String, folder_path: String) -> Result
         stdout: String::from_utf8_lossy(&out.stdout).to_string(),
         stderr: String::from_utf8_lossy(&out.stderr).to_string(),
     })
+}
+
+#[tauri::command]
+pub async fn run_terraform_command(action: String, folder_path: String) -> Result<CloudActionOutput, String> {
+    let args: Vec<&'static str> = match action.as_str() {
+        "version" => vec!["version"],
+        "init" => vec!["init", "-no-color"],
+        "fmt" => vec!["fmt", "-recursive"],
+        "validate" => vec!["validate", "-no-color"],
+        "plan" => vec!["plan", "-no-color"],
+        "apply" => vec!["apply", "-auto-approve", "-no-color"],
+        "destroy" => vec!["destroy", "-auto-approve", "-no-color"],
+        "output" => vec!["output", "-no-color"],
+        "state_list" => vec!["state", "list"],
+        _ => return Err(format!("Unsupported Terraform action '{action}'")),
+    };
+
+    if action != "version" {
+        let p = std::path::Path::new(folder_path.trim());
+        if folder_path.trim().is_empty() || !p.exists() || !p.is_dir() {
+            return Err("Select a valid target folder on disk before running Terraform.".to_string());
+        }
+    }
+
+    let label = format!("terraform {}", args.join(" "));
+    tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "windows")]
+        let mut cmd = {
+            let fresh_path = crate::commands::ai_fs_commands::resolve_fresh_windows_path();
+            let mut c = std::process::Command::new("cmd");
+            c.arg("/C").arg("terraform").args(&args);
+            if !fresh_path.is_empty() {
+                c.env("PATH", fresh_path);
+            }
+            c
+        };
+        #[cfg(not(target_os = "windows"))]
+        let mut cmd = {
+            let mut c = std::process::Command::new("terraform");
+            c.args(&args);
+            c
+        };
+
+        if !folder_path.trim().is_empty() {
+            let p = std::path::Path::new(folder_path.trim());
+            if p.exists() && p.is_dir() {
+                cmd.current_dir(p);
+            }
+        }
+
+        let out = cmd
+            .output()
+            .map_err(|e| format!("Failed to execute '{label}': {e}"))?;
+        Ok(CloudActionOutput {
+            command_label: label,
+            success: out.status.success(),
+            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
+            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]

@@ -1,9 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bot,
+  ChevronDown,
+  ChevronRight,
+  ChevronsDownUp,
   Code2,
   CheckCircle2,
   FileCode2,
+  FilePlus,
+  Folder,
   FolderOpen,
   FolderPlus,
   GitBranch,
@@ -13,24 +18,29 @@ import {
   PanelBottom,
   PanelLeft,
   PanelRight,
+  Pencil,
   Play,
-  Plus,
   RefreshCw,
   Save,
   Search,
   Send,
   Sparkles,
+  Square,
   Terminal,
+  Trash2,
   User,
 } from "lucide-react";
 import { api } from "@/services/api";
 import {
+  buildFileTree,
   CODE_STUDIO_MODEL_OPTIONS,
   CODE_STUDIO_STARTER_PROMPTS,
   parseCodeStudioAiResponse,
   type CodeStudioPlanResponse,
+  type FileTreeNode as ExplorerTreeNode,
   type GeneratedCodeFile,
 } from "@/services/coding/codeStudioHelper";
+import { highlightCodeTokens } from "@/services/coding/syntaxHighlight";
 import {
   APP_SCAFFOLDER_TEMPLATES,
   type AppScaffoldTemplate,
@@ -119,6 +129,8 @@ export const CodeStudioPage: React.FC = () => {
   const {
     addToast,
     navigate,
+    openConfirm,
+    settings,
     selectedProjectId: globalProjectId,
     setSelectedProjectId: setGlobalProjectId,
   } = useAppStore();
@@ -127,6 +139,7 @@ export const CodeStudioPage: React.FC = () => {
   const [studioMem, setStudioMem] = useState<StudioLayoutMemory>(initialMem);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedModelId, setSelectedModelId] = useState(CODE_STUDIO_MODEL_OPTIONS[0].id);
+  const [configuredProviders, setConfiguredProviders] = useState<string[]>([]);
   const [agentMode, setAgentMode] = useState<"planning" | "fast">("planning");
   const [hasAiKey, setHasAiKey] = useState(false);
 
@@ -142,13 +155,18 @@ export const CodeStudioPage: React.FC = () => {
   // Explorer & Editor state
   const [files, setFiles] = useState<FileTreeNode[]>([]);
   const [fileFilter, setFileFilter] = useState("");
+  const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});
+  const [creatingEntry, setCreatingEntry] = useState<{ kind: "file" | "folder"; baseDir: string } | null>(null);
+  const [creatingName, setCreatingName] = useState("");
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renamingValue, setRenamingValue] = useState("");
+  const editorPreRef = useRef<HTMLPreElement>(null);
   const [loadingTree, setLoadingTree] = useState(false);
   const [activeFilePath, setActiveFilePath] = useState("");
   const [editorContent, setEditorContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
   const [loadingFile, setLoadingFile] = useState(false);
   const [savingFile, setSavingFile] = useState(false);
-  const [newFilePath, setNewFilePath] = useState("");
   const [centerTab, setCenterTab] = useState<"editor" | "proposed">("editor");
   const [assistantTab, setAssistantTab] = useState<"chat" | "builder">("chat");
   const [selectedScaffoldId, setSelectedScaffoldId] = useState(APP_SCAFFOLDER_TEMPLATES[0].id);
@@ -163,18 +181,60 @@ export const CodeStudioPage: React.FC = () => {
   const [planResult, setPlanResult] = useState<CodeStudioPlanResponse | null>(null);
   const [applying, setApplying] = useState(false);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const generationIdRef = useRef(0);
 
-  // Quick runner state
+  const handleStopGeneration = () => {
+    generationIdRef.current += 1;
+    setGenerating(false);
+    setProgressSteps((prev) =>
+      prev.map((s) => (s.status === "running" || s.status === "pending" ? { ...s, status: "error" } : s)),
+    );
+    addToast({ type: "info", title: "Generation stopped", description: "Cancelled in-flight AI request." });
+  };
+
+  // VS Code / Antigravity-style interactive terminal state
   const [shellType, setShellType] = useState<"powershell" | "cmd" | "gitbash">("powershell");
-  const [runCmd, setRunCmd] = useState("npm test");
+  const [runCmd, setRunCmd] = useState("");
   const [runningCmd, setRunningCmd] = useState(false);
-  const [cmdOutput, setCmdOutput] = useState<{ ok: boolean; text: string } | null>(null);
+  const [termCwd, setTermCwd] = useState("");
+  const [cmdHistory, setCmdHistory] = useState<string[]>([]);
+  const [historyIdx, setHistoryIdx] = useState(-1);
+  const [terminalEntries, setTerminalEntries] = useState<
+    { id: string; cwd: string; cmd: string; ok: boolean; text: string; durationMs?: number }[]
+  >([]);
+  const termEndRef = useRef<HTMLDivElement>(null);
+  const termInputRef = useRef<HTMLInputElement>(null);
 
   const selectedProjectId = globalProjectId ?? projects[0]?.id ?? "";
 
+  useEffect(() => {
+    const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
+    Promise.all(providers.map(async (p) => ((await api.checkAiApiKey(p).catch(() => false)) ? p : null)))
+      .then((res) => setConfiguredProviders(res.filter((x): x is NonNullable<typeof x> => x !== null)));
+  }, [settings.ai_provider, settings.ai_model]);
+
+  const availableModels = useMemo(() => {
+    const list = CODE_STUDIO_MODEL_OPTIONS.filter((m) => configuredProviders.includes(m.provider));
+    if (
+      configuredProviders.includes(settings.ai_provider) &&
+      settings.ai_model.trim() &&
+      !list.some((m) => m.model.toLowerCase() === settings.ai_model.trim().toLowerCase())
+    ) {
+      list.unshift({
+        id: `settings_${settings.ai_provider}`,
+        label: settings.ai_model.trim(),
+        provider: settings.ai_provider,
+        model: settings.ai_model.trim(),
+        baseUrl: settings.ai_base_url,
+        tag: "Active",
+      });
+    }
+    return list;
+  }, [configuredProviders, settings.ai_provider, settings.ai_model, settings.ai_base_url]);
+
   const activeModel = useMemo(
-    () => CODE_STUDIO_MODEL_OPTIONS.find((m) => m.id === selectedModelId) ?? CODE_STUDIO_MODEL_OPTIONS[0],
-    [selectedModelId]
+    () => availableModels.find((m) => m.id === selectedModelId) ?? availableModels[0] ?? null,
+    [availableModels, selectedModelId]
   );
 
   const persistProjectPatch = useCallback(
@@ -235,12 +295,16 @@ export const CodeStudioPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
+    if (!activeModel) {
+      setHasAiKey(false);
+      return;
+    }
     if (activeModel.provider === "openai_compatible") {
       setHasAiKey(true);
       return;
     }
     api.checkAiApiKey(activeModel.provider).then(setHasAiKey).catch(() => setHasAiKey(false));
-  }, [activeModel.provider]);
+  }, [activeModel?.provider]);
 
   useEffect(() => {
     if (!generating) return;
@@ -393,16 +457,6 @@ export const CodeStudioPage: React.FC = () => {
     }
   };
 
-  const handleCreateNewFile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedProject?.folder_path || !newFilePath.trim()) return;
-    const rel = newFilePath.trim().replace(/^\/+/, "");
-    await api.writeProjectFilesBatch(selectedProject.folder_path, [{ relative_path: rel, content: "" }], false);
-    setNewFilePath("");
-    await loadTree();
-    await openFile(rel);
-  };
-
   const updateStep = (id: string, status: AgentStepStatus) => {
     setProgressSteps((prev) => prev.map((s) => (s.id === id ? { ...s, status } : s)));
   };
@@ -410,6 +464,14 @@ export const CodeStudioPage: React.FC = () => {
   const handleGenerateCode = async () => {
     const trimmed = prompt.trim();
     if (!trimmed || generating) return;
+    if (!activeModel) {
+      addToast({
+        type: "warning",
+        title: "No configured AI model",
+        description: "Add an API key in Settings -> AI Provider first.",
+      });
+      return;
+    }
     if (!selectedProject?.folder_path) {
       addToast({
         type: "warning",
@@ -424,28 +486,53 @@ export const CodeStudioPage: React.FC = () => {
     persistProjectPatch(selectedProject.id, { draftPrompt: "" });
     api.saveProjectAiMessage(selectedProject.id, "user", trimmed, 0, activeModel.model).catch(() => {});
 
+    const reqId = ++generationIdRef.current;
     setGenerating(true);
     setProgressSteps([
-      { id: "scan", label: "Scanning workspace tree & active file", status: "running" },
+      { id: "scan", label: "Scanning workspace tree, manifests & active file", status: "running" },
       {
         id: "ai",
         label: `${agentMode === "planning" ? "Planning & generating" : "Fast coding"} with ${activeModel.label}`,
         status: "pending",
       },
-      { id: "parse", label: "Preparing file diff & verification command", status: "pending" },
+      { id: "parse", label: "Validating non-conflicting file diff & command", status: "pending" },
     ]);
 
     try {
       const treeSample = files
         .filter((f) => !f.is_dir)
-        .slice(0, 70)
+        .slice(0, 80)
         .map((f) => f.relative_path)
         .join("\n");
+
+      const manifestCandidates = ["package.json", "requirements.txt", "pyproject.toml", "Cargo.toml", "tsconfig.json"];
+      const manifestPaths = manifestCandidates.filter((m) => files.some((f) => !f.is_dir && f.relative_path === m)).slice(0, 3);
+      const manifestContents = (
+        await Promise.all(
+          manifestPaths.map(async (rel) => {
+            try {
+              const txt = await api.readProjectFile(selectedProject.folder_path!, rel);
+              return `--- ${rel} ---\n${txt.slice(0, 1400)}`;
+            } catch {
+              return "";
+            }
+          }),
+        )
+      )
+        .filter(Boolean)
+        .join("\n\n");
+
+      if (reqId !== generationIdRef.current) return;
       updateStep("scan", "done");
       updateStep("ai", "running");
 
-      const systemPrompt = `You are Antigravity inside Rexx OS Code Studio — an expert full-stack software engineer.
-Mode: ${agentMode === "planning" ? "Plan architecture steps thoroughly, then output complete files" : "Fast direct implementation"}.
+      const systemPrompt = `You are Antigravity inside Cauldron Code Studio — an expert, surgical full-stack software engineer.
+Mode: ${agentMode === "planning" ? "Plan architecture steps thoroughly, then output complete non-conflicting files" : "Fast, minimal, non-conflicting implementation"}.
+Engineering rules (strict):
+1. Match the exact language, framework, imports, and folder structure already in the workspace.
+2. Never create duplicate or conflicting files/routes/symbols, and preserve existing exports and working code when modifying a file ("action": "modify").
+3. Only include files that actually need creation or modification; provide complete, runnable file contents (no "... existing code" placeholders).
+4. The integrated terminal auto-activates project-local .venv/Scripts and node_modules/.bin. If adding dependencies, include installing them in run_command.
 Return ONLY valid JSON matching:
 {
   "plan_summary": "concise summary",
@@ -456,15 +543,35 @@ Return ONLY valid JSON matching:
   "run_command": "optional test/build command"
 }`;
 
+      const recentHistory = chatTurns
+        .slice(-6)
+        .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text.slice(0, 500)}`)
+        .join("\n");
+
+      const lastTerm = terminalEntries[terminalEntries.length - 1];
+      const termContext = lastTerm
+        ? `\nLast terminal command: ${lastTerm.cmd} (${lastTerm.ok ? "OK" : "FAILED"})\n${lastTerm.text.slice(0, 1500)}`
+        : "";
+
       const userPrompt = `Project: ${selectedProject.name}
 Existing files:
 ${treeSample || "(empty workspace)"}
-
+${manifestContents ? `\nProject manifests:\n${manifestContents}\n` : ""}
 Open file (${activeFilePath || "none"}):
-${activeFilePath ? editorContent.slice(0, 4000) : "(none)"}
-
+${activeFilePath ? editorContent.slice(0, 4500) : "(none)"}${termContext}
+${recentHistory ? `\nRecent conversation:\n${recentHistory}\n` : ""}
 Request:
 ${trimmed}`;
+
+      if (!activeModel) {
+        addToast({
+          type: "warning",
+          title: "No configured AI model",
+          description: "Add an API key in Settings -> AI Provider first.",
+        });
+        setGenerating(false);
+        return;
+      }
 
       const aiResp = await api.runAiCompletion({
         provider: activeModel.provider,
@@ -476,6 +583,7 @@ ${trimmed}`;
         json_mode: true,
       });
 
+      if (reqId !== generationIdRef.current) return;
       updateStep("ai", "done");
       updateStep("parse", "running");
 
@@ -486,7 +594,7 @@ ${trimmed}`;
         persistProjectPatch(selectedProject.id, { runCmd: parsed.run_command });
       }
       updateStep("parse", "done");
-      setCenterTab("proposed");
+      if (parsed.files.length > 0) setCenterTab("proposed");
 
       setChatTurns((prev) => [
         ...prev,
@@ -509,6 +617,7 @@ ${trimmed}`;
         )
         .catch(() => {});
     } catch (err) {
+      if (reqId !== generationIdRef.current) return;
       setProgressSteps((prev) =>
         prev.map((s) => (s.status === "running" ? { ...s, status: "error" } : s))
       );
@@ -523,7 +632,9 @@ ${trimmed}`;
       ]);
       addToast({ type: "error", title: "Generation failed", description: String(err) });
     } finally {
-      setGenerating(false);
+      if (reqId === generationIdRef.current) {
+        setGenerating(false);
+      }
     }
   };
 
@@ -542,7 +653,13 @@ ${trimmed}`;
         description: selectedProject.folder_path,
       });
       await loadTree();
-      if (targetFiles[0]) await openFile(targetFiles[0].relative_path);
+      const editedCurrent = targetFiles.find((f) => f.relative_path === activeFilePath);
+      if (editedCurrent) {
+        await openFile(editedCurrent.relative_path);
+        setCenterTab("editor");
+      } else if (targetFiles[0]) {
+        await openFile(targetFiles[0].relative_path);
+      }
     } catch (err) {
       addToast({ type: "error", title: "Failed to apply files", description: String(err) });
     } finally {
@@ -550,22 +667,120 @@ ${trimmed}`;
     }
   };
 
+  const activeTermCwd = termCwd || selectedProject?.folder_path || "";
+
+  useEffect(() => {
+    setTermCwd(selectedProject?.folder_path ?? "");
+    setTerminalEntries([]);
+  }, [selectedProject?.folder_path]);
+
+  useEffect(() => {
+    termEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [terminalEntries, runningCmd]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "`") {
+        e.preventDefault();
+        setShowTerminal((prev) => {
+          const next = !prev;
+          if (next) setTimeout(() => termInputRef.current?.focus(), 40);
+          return next;
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const formatTermPrompt = (cwd: string) => {
+    const leaf = cwd.split(/[/\\]+/).filter(Boolean).pop() || cwd || "workspace";
+    if (shellType === "powershell") return `PS ${cwd || leaf}>`;
+    if (shellType === "cmd") return `${cwd || leaf}>`;
+    return `${leaf} $`;
+  };
+
   const handleRunCommand = async (overrideCmd?: string) => {
     const cmdToRun = (overrideCmd ?? runCmd).trim();
-    if (!selectedProject?.folder_path || !cmdToRun) return;
-    if (overrideCmd) setRunCmd(overrideCmd);
+    if (!activeTermCwd || !cmdToRun) return;
+    if (!overrideCmd) setRunCmd("");
+    setCmdHistory((prev) => [cmdToRun, ...prev.filter((x) => x !== cmdToRun)].slice(0, 50));
+    setHistoryIdx(-1);
+
+    if (cmdToRun === "clear" || cmdToRun === "cls") {
+      setTerminalEntries([]);
+      setTimeout(() => termInputRef.current?.focus(), 20);
+      return;
+    }
+
+    if (/^cd\s+/i.test(cmdToRun)) {
+      const target = cmdToRun.replace(/^cd\s+/i, "").trim().replace(/^["']|["']$/g, "");
+      const sep = activeTermCwd.includes("\\") ? "\\" : "/";
+      let nextCwd = activeTermCwd;
+      if (target === "..") {
+        const parts = activeTermCwd.split(/[/\\]+/).filter(Boolean);
+        if (parts.length > 1) {
+          parts.pop();
+          nextCwd = (activeTermCwd.startsWith("/") ? "/" : "") + parts.join(sep);
+        }
+      } else if (/^[a-zA-Z]:[/\\]/.test(target) || target.startsWith("/")) {
+        nextCwd = target;
+      } else {
+        nextCwd = `${activeTermCwd.replace(/[/\\]+$/, "")}${sep}${target}`;
+      }
+      setTermCwd(nextCwd);
+      setTerminalEntries((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), cwd: activeTermCwd, cmd: cmdToRun, ok: true, text: "" },
+      ]);
+      setTimeout(() => termInputRef.current?.focus(), 20);
+      return;
+    }
+
     setRunningCmd(true);
     try {
-      const res = await api.runUserTerminalCommand(shellType, selectedProject.folder_path, cmdToRun);
-      setCmdOutput({
-        ok: res.success,
-        text: (res.stdout || res.stderr || `Exited ${res.exit_code}`).trim(),
-      });
+      const res = await api.runUserTerminalCommand(shellType, activeTermCwd, cmdToRun);
+      const output = (res.stdout || res.stderr || "").trimEnd();
+      setTerminalEntries((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          cwd: activeTermCwd,
+          cmd: cmdToRun,
+          ok: res.success,
+          text: output || (res.success ? "" : `Exited with code ${res.exit_code}`),
+          durationMs: res.duration_ms,
+        },
+      ]);
     } catch (err) {
-      setCmdOutput({ ok: false, text: String(err) });
+      setTerminalEntries((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), cwd: activeTermCwd, cmd: cmdToRun, ok: false, text: String(err) },
+      ]);
     } finally {
       setRunningCmd(false);
+      setTimeout(() => termInputRef.current?.focus(), 20);
     }
+  };
+
+  const handleAutoSetupEnv = () => {
+    const hasPy = files.some((f) => f.relative_path.endsWith("requirements.txt"));
+    const hasNode = files.some((f) => f.relative_path.endsWith("package.json"));
+    const cmd = hasPy
+      ? "python -m venv .venv; .venv\\Scripts\\pip install -r requirements.txt"
+      : hasNode
+        ? "npm install"
+        : "";
+    if (!cmd) {
+      addToast({ type: "info", title: "No requirements.txt or package.json found" });
+      return;
+    }
+    openConfirm({
+      title: "Setup Environment & Install Dependencies?",
+      description: `Runs "${cmd}" inside ${activeTermCwd}.`,
+      confirmLabel: "Install Dependencies",
+      onConfirm: () => handleRunCommand(cmd),
+    });
   };
 
   const handleScaffoldApp = async (tpl: AppScaffoldTemplate) => {
@@ -598,6 +813,273 @@ ${trimmed}`;
   const fileList = files
     .filter((f) => !f.is_dir && f.exists)
     .filter((f) => !fileFilter.trim() || f.relative_path.toLowerCase().includes(fileFilter.toLowerCase()));
+  const treePaths = useMemo(() => {
+    const q = fileFilter.trim().toLowerCase();
+    return files
+      .filter((f) => f.exists)
+      .filter((f) => !q || f.relative_path.toLowerCase().includes(q))
+      .map((f) => (f.is_dir ? `${f.relative_path}/` : f.relative_path));
+  }, [files, fileFilter]);
+  const explorerTree = useMemo(() => buildFileTree(treePaths), [treePaths]);
+  const highlightedCode = useMemo(() => highlightCodeTokens(editorContent), [editorContent]);
+
+  const toggleFolder = (folderPath: string, depth: number) => {
+    setExpandedFolders((prev) => {
+      const current = prev[folderPath] ?? depth === 0;
+      return { ...prev, [folderPath]: !current };
+    });
+  };
+  const handleCollapseAll = () => {
+    const collapsed: Record<string, boolean> = {};
+    for (const f of files) {
+      if (f.is_dir) collapsed[f.relative_path.replace(/\\/g, "/")] = false;
+    }
+    setExpandedFolders(collapsed);
+  };
+  const startCreateEntry = (kind: "file" | "folder", baseDir = "") => {
+    if (baseDir) {
+      setExpandedFolders((prev) => ({ ...prev, [baseDir]: true }));
+    }
+    setCreatingEntry({ kind, baseDir });
+    setCreatingName("");
+  };
+  const handleSubmitCreateEntry = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!selectedProject?.folder_path || !creatingEntry) return;
+    const raw = creatingName.trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!raw) {
+      setCreatingEntry(null);
+      return;
+    }
+    const rel = creatingEntry.baseDir ? `${creatingEntry.baseDir}/${raw}` : raw;
+    try {
+      if (creatingEntry.kind === "folder") {
+        await api.createProjectFolder(selectedProject.folder_path, rel);
+        setExpandedFolders((prev) => ({ ...prev, [rel]: true }));
+      } else {
+        await api.writeProjectFilesBatch(selectedProject.folder_path, [{ relative_path: rel, content: "" }], false);
+      }
+      setCreatingEntry(null);
+      setCreatingName("");
+      await loadTree();
+      if (creatingEntry.kind === "file") {
+        openFile(rel);
+      }
+    } catch (err) {
+      addToast({ type: "error", title: `Failed to create ${creatingEntry.kind}`, description: String(err) });
+    }
+  };
+  const handleCommitRename = async (oldPath: string) => {
+    if (!selectedProject?.folder_path) return;
+    const nextName = renamingValue.trim().replace(/\\/g, "/");
+    setRenamingPath(null);
+    if (!nextName || nextName === oldPath.split("/").pop()) return;
+    const parent = oldPath.includes("/") ? oldPath.slice(0, oldPath.lastIndexOf("/")) : "";
+    const newRel = nextName.includes("/") ? nextName : parent ? `${parent}/${nextName}` : nextName;
+    try {
+      await api.renameProjectPath(selectedProject.folder_path, oldPath, newRel);
+      if (activeFilePath === oldPath) {
+        setActiveFilePath(newRel);
+      }
+      await loadTree();
+    } catch (err) {
+      addToast({ type: "error", title: "Rename failed", description: String(err) });
+    }
+  };
+  const handleDeleteEntry = (relPath: string, isDir: boolean) => {
+    if (!selectedProject?.folder_path) return;
+    openConfirm({
+      title: `Delete ${isDir ? "Folder" : "File"}?`,
+      description: `Permanently delete "${relPath}" from ${selectedProject.folder_path}?`,
+      confirmLabel: "Delete",
+      onConfirm: async () => {
+        try {
+          await api.deleteProjectPath(selectedProject.folder_path!, relPath);
+          if (activeFilePath === relPath || (isDir && activeFilePath.startsWith(`${relPath}/`))) {
+            setActiveFilePath("");
+            setEditorContent("");
+            setSavedContent("");
+          }
+          await loadTree();
+        } catch (err) {
+          addToast({ type: "error", title: "Delete failed", description: String(err) });
+        }
+      },
+    });
+  };
+  const getFileIconColor = (name: string) => {
+    const lower = name.toLowerCase();
+    if (lower.endsWith(".py")) return "text-[#2DD4BF]";
+    if (lower.endsWith(".ts") || lower.endsWith(".tsx")) return "text-sky-400";
+    if (lower.endsWith(".js") || lower.endsWith(".jsx")) return "text-amber-300";
+    if (lower.endsWith(".json") || lower.endsWith(".yaml") || lower.endsWith(".yml")) return "text-amber-400";
+    if (lower.endsWith(".md")) return "text-emerald-400";
+    if (lower.endsWith(".rs") || lower.endsWith(".toml")) return "text-orange-400";
+    return "text-[var(--text-muted)]";
+  };
+  const renderExplorerNodes = (nodes: ExplorerTreeNode[], depth = 0): React.ReactNode =>
+    nodes.map((node) => {
+      const isRenaming = renamingPath === node.path;
+      if (node.isDir) {
+        const isOpen = fileFilter.trim() ? true : (expandedFolders[node.path] ?? depth === 0);
+        return (
+          <div key={`dir:${node.path}`}>
+            <div
+              style={{ paddingLeft: `${depth * 12 + 4}px` }}
+              className="group flex items-center justify-between gap-1 pr-1 py-0.5 rounded font-mono text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
+            >
+              {isRenaming ? (
+                <input
+                  autoFocus
+                  value={renamingValue}
+                  onChange={(e) => setRenamingValue(e.target.value)}
+                  onBlur={() => handleCommitRename(node.path)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") handleCommitRename(node.path);
+                    if (e.key === "Escape") setRenamingPath(null);
+                  }}
+                  className="flex-1 min-w-0 bg-[var(--surface)] border border-[var(--primary)] rounded px-1.5 py-0.5 text-[11px] text-[var(--text)] focus:outline-none"
+                />
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => toggleFolder(node.path, depth)}
+                  className="flex-1 min-w-0 text-left py-0.5 flex items-center gap-1 cursor-pointer"
+                >
+                  {isOpen ? (
+                    <ChevronDown className="w-3 h-3 shrink-0 opacity-75" />
+                  ) : (
+                    <ChevronRight className="w-3 h-3 shrink-0 opacity-75" />
+                  )}
+                  {isOpen ? (
+                    <FolderOpen className="w-3.5 h-3.5 shrink-0 text-[#A78BFA]" />
+                  ) : (
+                    <Folder className="w-3.5 h-3.5 shrink-0 text-[#A78BFA]/80" />
+                  )}
+                  <span className="truncate font-medium text-[var(--text)]">{node.name}</span>
+                </button>
+              )}
+              {!isRenaming && (
+                <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => startCreateEntry("file", node.path)}
+                    className="p-0.5 rounded hover:bg-[var(--surface)] text-[var(--text-muted)] hover:text-[#2DD4BF] cursor-pointer"
+                    title="New File inside folder"
+                  >
+                    <FilePlus className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startCreateEntry("folder", node.path)}
+                    className="p-0.5 rounded hover:bg-[var(--surface)] text-[var(--text-muted)] hover:text-[#A78BFA] cursor-pointer"
+                    title="New Subfolder"
+                  >
+                    <FolderPlus className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRenamingPath(node.path);
+                      setRenamingValue(node.name);
+                    }}
+                    className="p-0.5 rounded hover:bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                    title="Rename Folder"
+                  >
+                    <Pencil className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteEntry(node.path, true)}
+                    className="p-0.5 rounded hover:bg-[var(--surface)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                    title="Delete Folder"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </div>
+              )}
+            </div>
+            {isOpen && (
+              <div className="border-l border-[var(--border)]/50 ml-2.5">
+                {creatingEntry && creatingEntry.baseDir === node.path && (
+                  <form onSubmit={handleSubmitCreateEntry} className="px-2 py-1">
+                    <input
+                      autoFocus
+                      value={creatingName}
+                      onChange={(e) => setCreatingName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") setCreatingEntry(null);
+                      }}
+                      placeholder={creatingEntry.kind === "folder" ? "subfolder..." : "filename.ts..."}
+                      className="w-full bg-[var(--surface)] border border-[var(--primary)] rounded px-1.5 py-0.5 font-mono text-[11px] text-[var(--text)] focus:outline-none"
+                    />
+                  </form>
+                )}
+                {renderExplorerNodes(node.children, depth + 1)}
+              </div>
+            )}
+          </div>
+        );
+      }
+      return (
+        <div
+          key={`file:${node.path}`}
+          style={{ paddingLeft: `${depth * 12 + 16}px` }}
+          className={`group flex items-center justify-between gap-1 pr-1 py-0.5 rounded font-mono text-[11px] ${
+            activeFilePath === node.path
+              ? "bg-[var(--accent)] text-[var(--primary)] font-medium"
+              : "text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
+          }`}
+        >
+          {isRenaming ? (
+            <input
+              autoFocus
+              value={renamingValue}
+              onChange={(e) => setRenamingValue(e.target.value)}
+              onBlur={() => handleCommitRename(node.path)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleCommitRename(node.path);
+                if (e.key === "Escape") setRenamingPath(null);
+              }}
+              className="flex-1 min-w-0 bg-[var(--surface)] border border-[var(--primary)] rounded px-1.5 py-0.5 text-[11px] text-[var(--text)] focus:outline-none"
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => openFile(node.path)}
+              className="flex-1 min-w-0 text-left py-0.5 truncate flex items-center gap-1.5 cursor-pointer"
+              title={node.path}
+            >
+              <FileCode2 className={`w-3.5 h-3.5 shrink-0 ${getFileIconColor(node.name)}`} />
+              <span className="truncate">{node.name}</span>
+            </button>
+          )}
+          {!isRenaming && (
+            <div className="hidden group-hover:flex items-center gap-0.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setRenamingPath(node.path);
+                  setRenamingValue(node.name);
+                }}
+                className="p-0.5 rounded hover:bg-[var(--surface)] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                title="Rename File"
+              >
+                <Pencil className="w-3 h-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDeleteEntry(node.path, false)}
+                className="p-0.5 rounded hover:bg-[var(--surface)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                title="Delete File"
+              >
+                <Trash2 className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+        </div>
+      );
+    });
   const lineCount = Math.max(1, editorContent.split("\n").length);
 
   return (
@@ -698,12 +1180,42 @@ ${trimmed}`;
                 <span className="font-semibold text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
                   Explorer ({fileList.length})
                 </span>
-                <button
-                  onClick={() => loadTree()}
-                  className="text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${loadingTree ? "animate-spin" : ""}`} />
-                </button>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => startCreateEntry("file", "")}
+                    disabled={!selectedProject?.folder_path}
+                    className="p-0.5 rounded text-[var(--text-muted)] hover:text-[#2DD4BF] cursor-pointer disabled:opacity-40"
+                    title="New File..."
+                  >
+                    <FilePlus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => startCreateEntry("folder", "")}
+                    disabled={!selectedProject?.folder_path}
+                    className="p-0.5 rounded text-[var(--text-muted)] hover:text-[#A78BFA] cursor-pointer disabled:opacity-40"
+                    title="New Folder..."
+                  >
+                    <FolderPlus className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCollapseAll}
+                    className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                    title="Collapse Folders in Explorer"
+                  >
+                    <ChevronsDownUp className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => loadTree()}
+                    className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                    title="Refresh Explorer"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${loadingTree ? "animate-spin" : ""}`} />
+                  </button>
+                </div>
               </div>
 
               <div className="relative mb-1.5">
@@ -716,17 +1228,20 @@ ${trimmed}`;
                 />
               </div>
 
-              <form onSubmit={handleCreateNewFile} className="flex gap-1 mb-2">
-                <Input
-                  className="text-[11px] h-7"
-                  value={newFilePath}
-                  onChange={(e) => setNewFilePath(e.target.value)}
-                  placeholder="src/file.ts"
-                />
-                <Button size="sm" type="submit" disabled={!selectedProject?.folder_path}>
-                  <Plus className="w-3 h-3" />
-                </Button>
-              </form>
+              {creatingEntry && creatingEntry.baseDir === "" && (
+                <form onSubmit={handleSubmitCreateEntry} className="mb-1.5">
+                  <input
+                    autoFocus
+                    value={creatingName}
+                    onChange={(e) => setCreatingName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Escape") setCreatingEntry(null);
+                    }}
+                    placeholder={creatingEntry.kind === "folder" ? "folder/name..." : "src/newFile.ts..."}
+                    className="w-full bg-[var(--surface)] border border-[var(--primary)] rounded px-2 py-1 font-mono text-[11px] text-[var(--text)] focus:outline-none"
+                  />
+                </form>
+              )}
 
               <div className="flex-1 overflow-y-auto space-y-0.5 pr-1">
                 {loadingTree ? (
@@ -735,23 +1250,10 @@ ${trimmed}`;
                     <div className="h-3.5 bg-[var(--bg)] rounded w-3/5" />
                     <div className="h-3.5 bg-[var(--bg)] rounded w-5/6" />
                   </div>
-                ) : fileList.length === 0 ? (
+                ) : explorerTree.length === 0 ? (
                   <p className="text-[11px] text-[var(--text-muted)] py-4 text-center">No files</p>
                 ) : (
-                  fileList.map((f) => (
-                    <button
-                      key={f.relative_path}
-                      onClick={() => openFile(f.relative_path)}
-                      className={`w-full text-left px-2 py-1 rounded font-mono text-[11px] truncate flex items-center gap-1.5 cursor-pointer ${
-                        activeFilePath === f.relative_path
-                          ? "bg-[var(--accent)] text-[var(--primary)] font-medium"
-                          : "text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]"
-                      }`}
-                    >
-                      <FileCode2 className="w-3 h-3 shrink-0" />
-                      <span className="truncate">{f.relative_path}</span>
-                    </button>
-                  ))
+                  renderExplorerNodes(explorerTree)
                 )}
               </div>
             </div>
@@ -834,24 +1336,50 @@ ${trimmed}`;
                         <div className="h-3.5 bg-[var(--surface)] rounded w-2/3" />
                       </div>
                     ) : activeFilePath ? (
-                      <div className="flex min-h-full font-mono text-[11px]">
-                        <div className="select-none py-3 px-2.5 text-right text-[var(--text-muted)] opacity-50 border-r border-[var(--border)] bg-[var(--surface)]/40 leading-relaxed">
+                      <div className="flex min-h-full bg-[var(--bg)] font-mono text-[12px] leading-5">
+                        <div className="select-none py-3 px-2.5 text-right text-[var(--text-muted)] opacity-60 border-r border-[var(--border)] bg-[var(--surface)]/40 shrink-0">
                           {Array.from({ length: lineCount }, (_, i) => (
                             <div key={i}>{i + 1}</div>
                           ))}
                         </div>
-                        <textarea
-                          value={editorContent}
-                          onChange={(e) => setEditorContent(e.target.value)}
-                          onKeyDown={(e) => {
-                            if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-                              e.preventDefault();
-                              saveCurrentFile();
-                            }
-                          }}
-                          spellCheck={false}
-                          className="flex-1 p-3 bg-transparent text-[var(--text)] focus:outline-none resize-none leading-relaxed min-h-[220px]"
-                        />
+                        <div className="relative flex-1 min-w-0 min-h-[240px]">
+                          <pre
+                            ref={editorPreRef}
+                            aria-hidden="true"
+                            className="m-0 p-3 font-mono text-[12px] leading-5 whitespace-pre overflow-hidden pointer-events-none text-[var(--text)]"
+                          >
+                            {highlightedCode}
+                          </pre>
+                          <textarea
+                            value={editorContent}
+                            onChange={(e) => setEditorContent(e.target.value)}
+                            onScroll={(e) => {
+                              if (editorPreRef.current) {
+                                editorPreRef.current.scrollTop = e.currentTarget.scrollTop;
+                                editorPreRef.current.scrollLeft = e.currentTarget.scrollLeft;
+                              }
+                            }}
+                            onKeyDown={(e) => {
+                              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                                e.preventDefault();
+                                saveCurrentFile();
+                              } else if (e.key === "Tab") {
+                                e.preventDefault();
+                                const el = e.currentTarget;
+                                const start = el.selectionStart;
+                                const end = el.selectionEnd;
+                                const next = `${editorContent.slice(0, start)}  ${editorContent.slice(end)}`;
+                                setEditorContent(next);
+                                requestAnimationFrame(() => {
+                                  el.selectionStart = el.selectionEnd = start + 2;
+                                });
+                              }
+                            }}
+                            spellCheck={false}
+                            wrap="off"
+                            className="absolute inset-0 w-full h-full p-3 bg-transparent text-transparent caret-[var(--text)] selection:bg-[var(--primary)]/25 font-mono text-[12px] leading-5 whitespace-pre overflow-auto focus:outline-none resize-none"
+                          />
+                        </div>
                       </div>
                     ) : (
                       <div className="h-full flex flex-col items-center justify-center text-[var(--text-muted)] p-8 text-center space-y-2">
@@ -884,8 +1412,8 @@ ${trimmed}`;
                               </Button>
                             </div>
                           </div>
-                          <pre className="p-2 rounded bg-[var(--bg)] border border-[var(--border)] font-mono text-[10px] max-h-48 overflow-auto">
-                            {f.content}
+                          <pre className="p-2.5 rounded bg-[var(--bg)] border border-[var(--border)] font-mono text-[11px] leading-5 max-h-48 overflow-auto text-[var(--text)]">
+                            {highlightCodeTokens(f.content)}
                           </pre>
                         </div>
                       ))}
@@ -909,70 +1437,193 @@ ${trimmed}`;
                   style={maximizedPane === "terminal" ? undefined : { height: `${terminalHeight}px` }}
                   className={`${
                     maximizedPane === "terminal" ? "flex-1" : "shrink-0"
-                  } bg-[var(--surface)] p-2.5 flex flex-col gap-1.5 min-h-[96px]`}
+                  } bg-[var(--bg)] text-[var(--text)] flex flex-col min-h-[120px] border-t border-[var(--border)]`}
                 >
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Terminal className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" />
-                    <Select
-                      className="w-28 h-7 text-[11px]"
-                      value={shellType}
-                      onChange={(e) => {
-                        const nextShell = e.target.value as "powershell" | "cmd" | "gitbash";
-                        setShellType(nextShell);
-                        if (selectedProjectId) persistProjectPatch(selectedProjectId, { shellType: nextShell });
-                      }}
-                    >
-                      <option value="powershell">PowerShell</option>
-                      <option value="cmd">CMD</option>
-                      <option value="gitbash">Git Bash</option>
-                    </Select>
-                    <Input
-                      className="flex-1 h-7 font-mono text-[11px]"
-                      value={runCmd}
-                      onChange={(e) => {
-                        setRunCmd(e.target.value);
-                        if (selectedProjectId) persistProjectPatch(selectedProjectId, { runCmd: e.target.value });
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") handleRunCommand();
-                      }}
-                      placeholder="npm test"
-                    />
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => handleRunCommand()}
-                      disabled={runningCmd || !selectedProject?.folder_path}
-                    >
-                      {runningCmd ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-                      Run
-                    </Button>
-                    <button
-                      onClick={() => setMaximizedPane((m) => (m === "terminal" ? "none" : "terminal"))}
-                      className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-                      title={maximizedPane === "terminal" ? "Restore layout" : "Expand Terminal"}
-                    >
-                      {maximizedPane === "terminal" ? (
-                        <Minimize2 className="w-3.5 h-3.5" />
-                      ) : (
-                        <Maximize2 className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                  {runningCmd && (
-                    <div className="h-1 w-full bg-[var(--bg)] rounded overflow-hidden shrink-0">
-                      <div className="h-full w-1/2 bg-[var(--primary)] animate-pulse" />
+                  {/* VS Code / Antigravity Terminal Header Bar */}
+                  <div className="flex items-center justify-between gap-2 px-3 py-1 bg-[var(--surface)] border-b border-[var(--border)] shrink-0">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="text-[11px] font-mono font-semibold text-[var(--text)] border-b-2 border-[var(--primary)] pb-0.5 flex items-center gap-1.5 shrink-0">
+                        <Terminal className="w-3 h-3 text-[var(--primary)]" />
+                        TERMINAL
+                      </span>
+                      <span className="text-[10px] font-mono text-[var(--text-muted)] truncate hidden sm:inline">
+                        {shellType === "powershell" ? "pwsh" : shellType === "cmd" ? "cmd" : "bash"} — {activeTermCwd}
+                      </span>
                     </div>
-                  )}
-                  <pre
-                    className={`flex-1 p-2 rounded border font-mono text-[10px] overflow-auto ${
-                      cmdOutput && !cmdOutput.ok
-                        ? "bg-red-950/20 border-red-500/40 text-red-300"
-                        : "bg-[var(--bg)] border-[var(--border)] text-[var(--text-muted)]"
-                    }`}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <Select
+                        className="w-26 h-6 text-[10px]"
+                        value={shellType}
+                        onChange={(e) => {
+                          const nextShell = e.target.value as "powershell" | "cmd" | "gitbash";
+                          setShellType(nextShell);
+                          if (selectedProjectId) persistProjectPatch(selectedProjectId, { shellType: nextShell });
+                          setTimeout(() => termInputRef.current?.focus(), 20);
+                        }}
+                      >
+                        <option value="powershell">PowerShell</option>
+                        <option value="cmd">CMD</option>
+                        <option value="gitbash">Git Bash</option>
+                      </Select>
+                      <button
+                        type="button"
+                        onClick={handleAutoSetupEnv}
+                        disabled={runningCmd || !activeTermCwd}
+                        className="px-2 py-0.5 rounded-[4px] border border-[var(--border)] text-[10px] font-mono text-[#2DD4BF] hover:border-[#2DD4BF] cursor-pointer disabled:opacity-40"
+                        title="Create .venv / install requirements.txt or npm install"
+                      >
+                        Setup Env
+                      </button>
+                      {terminalEntries.length > 0 && !terminalEntries[terminalEntries.length - 1].ok && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const last = terminalEntries[terminalEntries.length - 1];
+                            setPrompt(`Fix this terminal failure for "${last.cmd}":\n${last.text.slice(0, 600)}`);
+                          }}
+                          className="px-2 py-0.5 rounded-[4px] bg-[#8B5CF6]/15 border border-[#8B5CF6]/40 text-[10px] font-mono text-[#C4B5FD] hover:bg-[#8B5CF6]/25 cursor-pointer"
+                        >
+                          Fix with AI
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setTerminalEntries([]);
+                          setTimeout(() => termInputRef.current?.focus(), 20);
+                        }}
+                        className="px-1.5 py-0.5 rounded-[4px] text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                        title="Clear terminal (Ctrl+L)"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        onClick={() => setMaximizedPane((m) => (m === "terminal" ? "none" : "terminal"))}
+                        className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                        title={maximizedPane === "terminal" ? "Restore layout" : "Maximize Terminal"}
+                      >
+                        {maximizedPane === "terminal" ? (
+                          <Minimize2 className="w-3.5 h-3.5" />
+                        ) : (
+                          <Maximize2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMaximizedPane("none");
+                          setShowTerminal(false);
+                        }}
+                        className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer text-[11px] leading-none"
+                        title="Close Terminal (Ctrl+`)"
+                      >
+                        ×
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Unified Interactive Terminal Surface (click anywhere to type at prompt) */}
+                  <div
+                    onClick={() => termInputRef.current?.focus()}
+                    className="flex-1 overflow-y-auto px-3 py-2 font-mono text-[12px] leading-5 cursor-text select-text bg-[var(--bg)] text-[var(--text)]"
                   >
-                    {cmdOutput ? cmdOutput.text : "Terminal ready. Press Run or Enter."}
-                  </pre>
+                    <div className="text-[11px] text-[var(--text-muted)] mb-1.5">
+                      {shellType === "powershell"
+                        ? "Windows PowerShell (Rexx Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"
+                        : shellType === "cmd"
+                          ? "Command Prompt (Rexx Integrated) · .venv & node_modules/.bin auto-activated"
+                          : "Git Bash (Rexx Integrated) · .venv & node_modules/.bin auto-activated"}
+                    </div>
+
+                    {terminalEntries.map((entry) => (
+                      <div key={entry.id} className="mb-2 group">
+                        <div className="flex items-baseline justify-between gap-2">
+                          <div className="min-w-0 break-all">
+                            <span className="text-teal-600 dark:text-[#2DD4BF] select-none">{formatTermPrompt(entry.cwd)} </span>
+                            <span className="text-[var(--text)] font-medium">{entry.cmd}</span>
+                          </div>
+                          <span className="text-[10px] text-[var(--text-muted)] opacity-0 group-hover:opacity-100 transition-opacity shrink-0">
+                            <span className={entry.ok ? "text-emerald-500" : "text-rose-500"}>●</span>
+                            {entry.durationMs !== undefined ? ` ${entry.durationMs}ms` : ""}
+                          </span>
+                        </div>
+                        {entry.text && (
+                          <pre
+                            className={`whitespace-pre-wrap break-words font-mono text-[12px] leading-5 mt-0.5 ${
+                              entry.ok ? "text-[var(--text)] opacity-85" : "text-rose-600 dark:text-rose-400"
+                            }`}
+                          >
+                            {entry.text}
+                          </pre>
+                        )}
+                      </div>
+                    ))}
+
+                    {/* Live Inline Shell Prompt */}
+                    {runningCmd ? (
+                      <div className="flex items-center gap-2 text-[var(--text)]">
+                        <span className="text-teal-600 dark:text-[#2DD4BF]">{formatTermPrompt(activeTermCwd)}</span>
+                        <Loader2 className="w-3 h-3 animate-spin text-[var(--primary)]" />
+                        <span className="text-[var(--text-muted)] text-[11px]">running...</span>
+                      </div>
+                    ) : (
+                      <div className="flex items-center min-w-0">
+                        <span className="text-teal-600 dark:text-[#2DD4BF] shrink-0 select-none mr-1.5">
+                          {formatTermPrompt(activeTermCwd)}
+                        </span>
+                        <input
+                          ref={termInputRef}
+                          value={runCmd}
+                          onChange={(e) => setRunCmd(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleRunCommand();
+                            } else if (e.key === "ArrowUp") {
+                              e.preventDefault();
+                              if (cmdHistory.length > 0) {
+                                const nextIdx = Math.min(cmdHistory.length - 1, historyIdx + 1);
+                                setHistoryIdx(nextIdx);
+                                setRunCmd(cmdHistory[nextIdx]);
+                              }
+                            } else if (e.key === "ArrowDown") {
+                              e.preventDefault();
+                              if (historyIdx > 0) {
+                                const nextIdx = historyIdx - 1;
+                                setHistoryIdx(nextIdx);
+                                setRunCmd(cmdHistory[nextIdx]);
+                              } else {
+                                setHistoryIdx(-1);
+                                setRunCmd("");
+                              }
+                            } else if (e.key === "Tab") {
+                              e.preventDefault();
+                              const parts = runCmd.split(/\s+/);
+                              const last = parts[parts.length - 1] ?? "";
+                              if (last) {
+                                const match = files.find((f) =>
+                                  f.relative_path.toLowerCase().startsWith(last.toLowerCase()),
+                                );
+                                if (match) {
+                                  parts[parts.length - 1] = match.relative_path;
+                                  setRunCmd(parts.join(" "));
+                                }
+                              }
+                            } else if (e.ctrlKey && e.key.toLowerCase() === "l") {
+                              e.preventDefault();
+                              setTerminalEntries([]);
+                            }
+                          }}
+                          disabled={!activeTermCwd}
+                          spellCheck={false}
+                          autoComplete="off"
+                          aria-label="Integrated terminal prompt"
+                          className="flex-1 min-w-0 bg-transparent text-[var(--text)] caret-[var(--primary)] font-mono text-[12px] leading-5 focus:outline-none"
+                        />
+                      </div>
+                    )}
+                    <div ref={termEndRef} />
+                  </div>
                 </div>
               </>
             )}
@@ -1149,30 +1800,84 @@ ${trimmed}`;
                 {chatTurns.map((turn) => (
                   <div
                     key={turn.id}
-                    className={`p-2.5 rounded-lg border space-y-1.5 ${
+                    className={`p-3 rounded-lg border space-y-2 min-w-0 ${
                       turn.role === "user"
-                        ? "bg-[var(--accent)]/60 border-[var(--primary)]/30 ml-4"
-                        : "bg-[var(--bg)] border-[var(--border)] mr-2"
+                        ? "bg-[var(--accent)]/60 border-[var(--primary)]/30 ml-3"
+                        : "bg-[var(--bg)] border-[var(--border)] mr-1"
                     }`}
                   >
-                    <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-                      <span className="flex items-center gap-1 font-semibold text-[var(--text)]">
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)]">
+                      <span className="flex items-center gap-1 font-semibold text-[var(--text)] min-w-0 truncate">
                         {turn.role === "user" ? (
-                          <User className="w-3 h-3" />
+                          <User className="w-3 h-3 shrink-0" />
                         ) : (
-                          <Bot className="w-3 h-3 text-[var(--primary)]" />
+                          <Bot className="w-3 h-3 text-[var(--primary)] shrink-0" />
                         )}
-                        {turn.role === "user" ? "You" : turn.modelLabel ?? "Agent"}
+                        <span className="truncate">{turn.role === "user" ? "You" : turn.modelLabel ?? "Agent"}</span>
                       </span>
-                      {turn.plan && <Badge variant="success">{turn.plan.files.length} files</Badge>}
+                      {turn.plan && turn.plan.files.length > 0 && (
+                        <Badge variant="success">{turn.plan.files.length} files</Badge>
+                      )}
                     </div>
-                    <div className="text-[11px] leading-relaxed whitespace-pre-wrap">{turn.text}</div>
+                    <div className="text-[11px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-justify">
+                      {turn.text}
+                    </div>
                     {turn.plan && turn.plan.steps.length > 0 && (
-                      <ul className="list-disc pl-4 space-y-0.5 text-[10px] text-[var(--text-muted)]">
+                      <ul className="list-disc pl-4 space-y-1 text-[10px] text-[var(--text-muted)] text-justify break-words [overflow-wrap:anywhere]">
                         {turn.plan.steps.map((s, idx) => (
                           <li key={idx}>{s}</li>
                         ))}
                       </ul>
+                    )}
+                    {turn.plan && turn.plan.files.length > 0 && (
+                      <div className="pt-1.5 flex flex-wrap items-center gap-1.5 border-t border-[var(--border)]">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          onClick={() => {
+                            setPlanResult(turn.plan!);
+                            setCenterTab("proposed");
+                          }}
+                        >
+                          Review Diffs
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          disabled={applying}
+                          onClick={() => applyProposedFiles(turn.plan!.files)}
+                        >
+                          {applying ? <Loader2 className="w-3 h-3 animate-spin" /> : <FolderPlus className="w-3 h-3" />}
+                          Apply All
+                        </Button>
+                      </div>
+                    )}
+                    {turn.plan?.run_command && (
+                      <div className="pt-1.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)]">
+                        <code className="text-[10px] font-mono text-[#2DD4BF] break-all min-w-0">
+                          $ {turn.plan.run_command}
+                        </code>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={runningCmd || !selectedProject?.folder_path}
+                          onClick={() => {
+                            const cmd = turn.plan!.run_command!;
+                            openConfirm({
+                              title: "Approve Terminal Command?",
+                              description: `Run "${cmd}" inside ${selectedProject?.folder_path}?`,
+                              confirmLabel: "Approve & Run",
+                              onConfirm: () => {
+                                setShowTerminal(true);
+                                handleRunCommand(cmd);
+                              },
+                            });
+                          }}
+                        >
+                          <Terminal className="w-3 h-3" />
+                          Approve &amp; Run
+                        </Button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -1210,8 +1915,35 @@ ${trimmed}`;
               </div>
               )}
 
-              {/* Bottom Composer with Model + Mode Select */}
+              {/* Bottom Composer with Context Bar + Model + Mode + Stop/Send */}
               <div className="p-2.5 border-t border-[var(--border)] bg-[var(--bg)] space-y-2 shrink-0">
+                <div className="flex items-center justify-between gap-1.5 text-[10px] text-[var(--text-muted)]">
+                  <div className="flex items-center gap-1.5 min-w-0 truncate">
+                    <span className="px-1.5 py-0.5 rounded bg-[var(--surface)] border border-[var(--border)] truncate max-w-[140px]">
+                      {activeFilePath ? `File: ${activeFilePath.split("/").pop()}` : "Workspace context"}
+                    </span>
+                    {terminalEntries.length > 0 && !terminalEntries[terminalEntries.length - 1].ok && (
+                      <span className="px-1.5 py-0.5 rounded bg-rose-500/10 border border-rose-500/30 text-rose-300 shrink-0">
+                        + Term Error
+                      </span>
+                    )}
+                  </div>
+                  {chatTurns.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatTurns([]);
+                        setProgressSteps([]);
+                      }}
+                      disabled={generating}
+                      className="flex items-center gap-1 text-[10px] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer disabled:opacity-40 shrink-0"
+                      title="Clear chat history"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Clear
+                    </button>
+                  )}
+                </div>
                 <textarea
                   rows={3}
                   value={prompt}
@@ -1232,13 +1964,16 @@ ${trimmed}`;
                   <div className="flex items-center gap-1.5 min-w-0 flex-1">
                     <Select
                       className="h-7 text-[11px] flex-1"
-                      value={selectedModelId}
+                      value={activeModel?.id ?? ""}
                       onChange={(e) => {
                         setSelectedModelId(e.target.value);
                         if (selectedProjectId) persistProjectPatch(selectedProjectId, { selectedModelId: e.target.value });
                       }}
                     >
-                      {CODE_STUDIO_MODEL_OPTIONS.map((m) => (
+                      {availableModels.length === 0 && (
+                        <option value="">No API keys configured (open Settings)</option>
+                      )}
+                      {availableModels.map((m) => (
                         <option key={m.id} value={m.id}>
                           {m.label} ({m.tag})
                         </option>
@@ -1257,15 +1992,61 @@ ${trimmed}`;
                       <option value="fast">Fast</option>
                     </Select>
                   </div>
-                  <Button size="sm" onClick={handleGenerateCode} disabled={generating || !prompt.trim()}>
-                    {generating ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
-                  </Button>
+                  {generating ? (
+                    <Button size="sm" variant="danger" onClick={handleStopGeneration} title="Stop generation">
+                      <Square className="w-3 h-3 fill-current" />
+                    </Button>
+                  ) : (
+                    <Button size="sm" onClick={handleGenerateCode} disabled={!prompt.trim()} title="Send (Enter)">
+                      <Send className="w-3.5 h-3.5" />
+                    </Button>
+                  )}
                 </div>
               </div>
             </div>
           </>
         )}
       </div>
+
+      {/* VS Code / Antigravity IDE Status Bar */}
+      <div className="h-6 px-3 bg-[var(--surface)] border-t border-[var(--border)] flex items-center justify-between text-[10px] font-mono text-[var(--text-muted)] shrink-0 select-none">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="flex items-center gap-1 text-[#A78BFA] truncate">
+            <GitBranch className="w-3 h-3 shrink-0" />
+            {selectedProject?.name || "No Workspace"}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setShowTerminal((v) => !v);
+              setTimeout(() => termInputRef.current?.focus(), 40);
+            }}
+            className="hover:text-[var(--text)] cursor-pointer flex items-center gap-1"
+            title="Toggle Integrated Terminal (Ctrl+`)"
+          >
+            <Terminal className="w-3 h-3 text-[#2DD4BF]" />
+            <span>Terminal (Ctrl+`)</span>
+          </button>
+          {terminalEntries.length > 0 && (
+            <span className={terminalEntries[terminalEntries.length - 1].ok ? "text-emerald-400" : "text-rose-400"}>
+              ● {terminalEntries[terminalEntries.length - 1].ok ? "Exit 0" : "Last Cmd Failed"}
+            </span>
+          )}
+        </div>
+        <div className="flex items-center gap-3 shrink-0">
+          {activeFilePath && (
+            <>
+              <span>Ln {editorContent.split("\n").length}</span>
+              <span>UTF-8</span>
+              <span className="text-[var(--text)]">{activeFilePath.split(".").pop()?.toUpperCase() || "TEXT"}</span>
+            </>
+          )}
+          <span className="text-[#C4B5FD]">
+            {availableModels.find((m) => m.id === selectedModelId)?.label || "No Model"}
+          </span>
+        </div>
+      </div>
+
       <GitHelpbookModal
         open={gitHelpOpen}
         onClose={() => setGitHelpOpen(false)}

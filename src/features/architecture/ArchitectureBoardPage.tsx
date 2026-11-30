@@ -68,6 +68,38 @@ export const ArchitectureBoardPage: React.FC = () => {
   const [paletteCategory, setPaletteCategory] = useState<string>("ALL");
 
   const canvasRef = useRef<HTMLDivElement | null>(null);
+  const panZoomRef = useRef({ x: 0, y: 0, zoom: 1, active: false });
+  panZoomRef.current = { x: pan.x, y: pan.y, zoom, active: nodes.length > 0 || startBlank };
+
+  useEffect(() => {
+    const el = canvasRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const state = panZoomRef.current;
+      if (!state.active) return;
+      e.preventDefault();
+      if (e.shiftKey && !e.ctrlKey && !e.metaKey) {
+        const nextX = state.x - e.deltaY;
+        panZoomRef.current.x = nextX;
+        setPan((prev) => ({ ...prev, x: nextX }));
+        return;
+      }
+      const rect = el.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const delta = -e.deltaY;
+      const factor = delta > 0 ? 1.1 : 0.9;
+      const nextZoom = Math.min(2.5, Math.max(0.2, Number((state.zoom * factor).toFixed(3))));
+      const ratio = nextZoom / state.zoom;
+      const nextX = mouseX - (mouseX - state.x) * ratio;
+      const nextY = mouseY - (mouseY - state.y) * ratio;
+      panZoomRef.current = { ...state, x: nextX, y: nextY, zoom: nextZoom };
+      setPan({ x: nextX, y: nextY });
+      setZoom(nextZoom);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   const loadSaved = async () => {
     try {
@@ -176,29 +208,6 @@ export const ArchitectureBoardPage: React.FC = () => {
     const nx = snap(pt.x - draggingNode.offsetX);
     const ny = snap(pt.y - draggingNode.offsetY);
     setNodes((prev) => prev.map((n) => (n.id === draggingNode.id ? { ...n, x: nx, y: ny } : n)));
-  };
-
-  const handleCanvasWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    if (nodes.length === 0 && !startBlank) return;
-    if (e.ctrlKey || e.metaKey) {
-      e.preventDefault();
-      if (!canvasRef.current) return;
-      const rect = canvasRef.current.getBoundingClientRect();
-      const mouseX = e.clientX - rect.left;
-      const mouseY = e.clientY - rect.top;
-      const factor = e.deltaY < 0 ? 1.1 : 0.9;
-      const nextZoom = Math.min(2, Math.max(0.3, Number((zoom * factor).toFixed(2))));
-      const ratio = nextZoom / zoom;
-      setPan({
-        x: mouseX - (mouseX - pan.x) * ratio,
-        y: mouseY - (mouseY - pan.y) * ratio,
-      });
-      setZoom(nextZoom);
-    } else {
-      const dx = e.shiftKey ? e.deltaY : e.deltaX;
-      const dy = e.shiftKey ? 0 : e.deltaY;
-      setPan((prev) => ({ x: prev.x - dx, y: prev.y - dy }));
-    }
   };
 
   const handleConnectPort = (targetId: string) => {
@@ -419,7 +428,6 @@ export const ArchitectureBoardPage: React.FC = () => {
             setDraggingNode(null);
             setPanning(null);
           }}
-          onWheel={handleCanvasWheel}
           onClick={() => setConnectFromId(null)}
           className={`flex-1 relative bg-[var(--bg)] select-none ${
             nodes.length === 0 && !startBlank
@@ -671,7 +679,7 @@ export const ArchitectureBoardPage: React.FC = () => {
                 Reset
               </button>
               <span className="hidden sm:inline text-[10px] pl-1 opacity-75">
-                · Drag canvas to pan · Scroll / Ctrl+Wheel zoom
+                · Drag canvas to pan · Wheel to zoom · Shift+Wheel horizontal
               </span>
             </div>
           )}

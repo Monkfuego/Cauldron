@@ -50,6 +50,8 @@ export const StackTemplateGrid: React.FC<StackTemplateGridProps> = ({
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
   const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
+  const [activeFiles, setActiveFiles] = useState<Record<string, number>>({});
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     api
@@ -177,14 +179,62 @@ export const StackTemplateGrid: React.FC<StackTemplateGridProps> = ({
                 <Copy className="w-3 h-3" />
               </button>
             </div>
-            {item.files.map((f) => (
-              <div key={f.relative_path} className="space-y-1">
-                <div className="font-mono text-[11px] text-[var(--primary)]">{f.relative_path}</div>
-                <pre className="p-2.5 rounded bg-[var(--bg)] border border-[var(--border)] font-mono text-[10px] max-h-40 overflow-auto">
-                  {f.content}
-                </pre>
-              </div>
-            ))}
+            {item.files.length > 0 && (() => {
+              const idx = activeFiles[item.id] ?? 0;
+              const currentFile = item.files[idx] ?? item.files[0];
+              const isOpen = !!expandedCards[item.id];
+              return (
+                <div className="space-y-1.5 pt-1 border-t border-[var(--border)]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex flex-wrap gap-1">
+                      {item.files.map((f, fIdx) => (
+                        <button
+                          key={f.relative_path}
+                          type="button"
+                          onClick={() => {
+                            setActiveFiles((prev) => ({ ...prev, [item.id]: fIdx }));
+                            setExpandedCards((prev) => ({ ...prev, [item.id]: true }));
+                          }}
+                          className={`px-2 py-0.5 rounded-[4px] font-mono text-[10px] border cursor-pointer transition-colors ${
+                            idx === fIdx && isOpen
+                              ? "bg-[#8B5CF6]/15 text-[#C4B5FD] border-[#8B5CF6]/40"
+                              : "bg-[var(--bg)] text-[var(--text-muted)] border-[var(--border)] hover:text-[var(--text)]"
+                          }`}
+                        >
+                          {f.relative_path.split("/").pop()}
+                        </button>
+                      ))}
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {isOpen && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard.writeText(currentFile.content);
+                            addToast({ type: "success", title: `Copied ${currentFile.relative_path}` });
+                          }}
+                          className="text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Copy className="w-3 h-3" /> Copy
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setExpandedCards((prev) => ({ ...prev, [item.id]: !isOpen }))}
+                        className="text-[10px] font-mono text-[#A78BFA] hover:underline cursor-pointer"
+                      >
+                        {isOpen ? "Hide code" : "Preview"}
+                      </button>
+                    </div>
+                  </div>
+                  {isOpen && (
+                    <pre className="p-2.5 rounded-[4px] bg-[var(--bg)] border border-[var(--border)] font-mono text-[10px] max-h-48 overflow-auto">
+                      {currentFile.content}
+                    </pre>
+                  )}
+                </div>
+              );
+            })()}
           </Card>
           );
         })}

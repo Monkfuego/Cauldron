@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from "react";
+import { open } from "@tauri-apps/plugin-dialog";
 import {
   CheckCircle2,
   ClipboardCheck,
   Download,
   FlaskConical,
+  FolderOpen,
   Globe,
   Play,
   Plus,
@@ -39,15 +41,14 @@ const STORAGE_KEY_ENV = "rexx_http_env_v1";
 const DEFAULT_REQUESTS: HttpSavedRequest[] = [
   {
     id: "req_health",
-    name: "JSONPlaceholder Sample GET",
+    name: "Health Check GET",
     method: "GET",
-    url: "{{baseUrl}}/todos/1",
+    url: "{{baseUrl}}/api/health",
     headers: [{ key: "Accept", value: "application/json", enabled: true }],
     body: "",
     assertions: [
       { id: "a1", type: "status_equals", expected: "200" },
-      { id: "a2", type: "json_key_exists", expected: "title" },
-      { id: "a3", type: "latency_lt", expected: "3000" },
+      { id: "a2", type: "latency_lt", expected: "2000" },
     ],
   },
 ];
@@ -57,7 +58,7 @@ export const TestingLabPage: React.FC = () => {
   const [tab, setTab] = useState<TestingTab>("http");
 
   // HTTP Toolkit State
-  const [collectionName, setCollectionName] = useState("Rexx API Collection");
+  const [collectionName, setCollectionName] = useState("Cauldron API Collection");
   const [requests, setRequests] = useState<HttpSavedRequest[]>(() => {
     try {
       const raw = localStorage.getItem(STORAGE_KEY_REQS);
@@ -69,7 +70,7 @@ export const TestingLabPage: React.FC = () => {
   const [envText, setEnvText] = useState<string>(() => {
     return (
       localStorage.getItem(STORAGE_KEY_ENV) ||
-      JSON.stringify({ baseUrl: "https://jsonplaceholder.typicode.com", token: "" }, null, 2)
+      JSON.stringify({ baseUrl: "http://localhost:3000", token: "" }, null, 2)
     );
   });
   const [activeId, setActiveId] = useState<string>(requests[0]?.id ?? "");
@@ -90,6 +91,7 @@ export const TestingLabPage: React.FC = () => {
   // Test Runner State
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState("");
+  const [customTestFolder, setCustomTestFolder] = useState("");
   const [runnerBin, setRunnerBin] = useState("npm");
   const [runnerArgs, setRunnerArgs] = useState("test");
   const [runningTest, setRunningTest] = useState(false);
@@ -195,13 +197,25 @@ export const TestingLabPage: React.FC = () => {
   };
 
   const selectedProject = projects.find((p) => p.id === selectedProjectId);
+  const targetTestFolder = customTestFolder.trim() || selectedProject?.folder_path || "";
+
+  const browseAnyTestFolder = async () => {
+    try {
+      const dir = await open({ directory: true, title: "Select Any Project Folder to Run Tests" });
+      if (typeof dir === "string" && dir.trim()) {
+        setCustomTestFolder(dir);
+      }
+    } catch (err) {
+      addToast({ type: "error", title: "Folder picker failed", description: String(err) });
+    }
+  };
 
   const handleRunProjectTests = async () => {
-    if (!selectedProject?.folder_path) {
+    if (!targetTestFolder) {
       addToast({
         type: "warning",
-        title: "No local folder linked",
-        description: "Create a project folder in Projects -> Files tab first.",
+        title: "No target folder selected",
+        description: "Pick a project with a folder or click 'Browse Any Folder...' first.",
       });
       return;
     }
@@ -212,7 +226,7 @@ export const TestingLabPage: React.FC = () => {
         .trim()
         .split(/\s+/)
         .filter(Boolean);
-      const res = await api.runProjectTestCommand(selectedProject.folder_path, runnerBin, args);
+      const res = await api.runProjectTestCommand(targetTestFolder, runnerBin, args);
       setTestOutput(res);
       addToast({
         type: res.success ? "success" : "error",
@@ -597,16 +611,32 @@ export const TestingLabPage: React.FC = () => {
         <div className="space-y-4">
         <Card className="p-5 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
-            <div className="md:col-span-2">
-              <label className="block text-xs font-medium mb-1">Project Workspace</label>
-              <Select value={selectedProjectId} onChange={(e) => setSelectedProjectId(e.target.value)}>
-                {projects.length === 0 && <option value="">No projects created yet</option>}
-                {projects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} {p.folder_path ? `(${p.folder_path})` : "(No folder on disk)"}
-                  </option>
-                ))}
-              </Select>
+            <div className="md:col-span-2 space-y-1">
+              <label className="block text-xs font-medium">Target Folder (Project or Any Disk Folder)</label>
+              <div className="flex gap-1.5">
+                <Select
+                  value={selectedProjectId}
+                  onChange={(e) => {
+                    setSelectedProjectId(e.target.value);
+                    setCustomTestFolder("");
+                  }}
+                >
+                  {projects.length === 0 && <option value="">No projects created yet</option>}
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} {p.folder_path ? `(${p.folder_path})` : "(No folder on disk)"}
+                    </option>
+                  ))}
+                </Select>
+                <Button size="sm" variant="secondary" type="button" onClick={browseAnyTestFolder} title="Browse any folder">
+                  <FolderOpen className="w-3.5 h-3.5" />
+                </Button>
+              </div>
+              {customTestFolder && (
+                <div className="text-[10px] font-mono text-[#A78BFA] truncate">
+                  Custom: {customTestFolder}
+                </div>
+              )}
             </div>
             <div>
               <label className="block text-xs font-medium mb-1">Test Runner (Allowlisted)</label>
@@ -648,7 +678,7 @@ export const TestingLabPage: React.FC = () => {
                 </button>
               ))}
             </div>
-            <Button onClick={handleRunProjectTests} loading={runningTest} disabled={!selectedProject?.folder_path}>
+            <Button onClick={handleRunProjectTests} loading={runningTest} disabled={!targetTestFolder}>
               <Play className="w-3.5 h-3.5" />
               Run Tests
             </Button>

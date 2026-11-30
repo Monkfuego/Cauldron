@@ -461,11 +461,20 @@ export const DashboardPage: React.FC = () => {
                     Unable to load live feeds right now. Click Refresh to retry.
                   </div>
                 ) : (
-                  <div className="divide-y divide-[var(--border)] max-h-80 overflow-y-auto pr-1">
-                    {newsItems
+                  (() => {
+                    const filtered = newsItems
                       .filter((item) => newsCategory === "All" || item.category === newsCategory)
-                      .slice(0, 10)
-                      .map((item, idx) => (
+                      .slice(0, 10);
+                    if (filtered.length === 0) {
+                      return (
+                        <div className="py-5 text-center text-xs text-[var(--text-muted)]">
+                          No stories in <span className="text-[var(--text)] font-medium">{newsCategory}</span> right now. Switch to All or click Refresh.
+                        </div>
+                      );
+                    }
+                    return (
+                  <div className="divide-y divide-[var(--border)] max-h-80 overflow-y-auto pr-1">
+                    {filtered.map((item, idx) => (
                         <button
                           key={item.id}
                           type="button"
@@ -514,6 +523,8 @@ export const DashboardPage: React.FC = () => {
                         </button>
                       ))}
                   </div>
+                    );
+                  })()
                 )}
               </Card>
             </div>

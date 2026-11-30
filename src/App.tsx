@@ -240,7 +240,7 @@ export const App: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <TopBar activeProjectName={activeProjectName} />
         <main className="flex-1 overflow-y-auto">
-          <ErrorBoundary>
+          <ErrorBoundary key={route}>
             <Suspense fallback={<PageLoadingFallback />}>
               {renderPage()}
             </Suspense>

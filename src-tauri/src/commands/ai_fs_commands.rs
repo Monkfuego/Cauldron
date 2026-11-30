@@ -21,19 +21,66 @@ pub fn check_ai_api_key(provider: String) -> bool {
     has_api_key(&provider)
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AiModelUsageRow {
+    pub provider: String,
+    pub model: String,
+    pub calls: i64,
+    pub total_tokens: i64,
+    pub last_used_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct AiUsageSummary {
+    pub total_calls: i64,
+    pub total_tokens: i64,
+    pub by_model: Vec<AiModelUsageRow>,
+}
+
+fn ensure_ai_usage_table(conn: &rusqlite::Connection) {
+    let _ = conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS ai_usage_logs (
+            id TEXT PRIMARY KEY,
+            provider TEXT NOT NULL,
+            model TEXT NOT NULL,
+            tokens_used INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL DEFAULT 'completion',
+            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );",
+    );
+}
+
+fn record_ai_usage(state: &State<'_, DbState>, provider: &str, model: &str, tokens_used: i64, source: &str) {
+    if let Ok(conn) = state.conn.lock() {
+        ensure_ai_usage_table(&conn);
+        let id = uuid::Uuid::new_v4().to_string();
+        let _ = conn.execute(
+            "INSERT INTO ai_usage_logs (id, provider, model, tokens_used, source) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, provider, model, tokens_used, source],
+        );
+    }
+}
+
 #[tauri::command]
-pub async fn run_ai_completion(req: AiCompletionRequest) -> Result<AiCompletionResponse, String> {
-    execute_completion(req).await
+pub async fn run_ai_completion(
+    state: State<'_, DbState>,
+    req: AiCompletionRequest,
+) -> Result<AiCompletionResponse, String> {
+    let provider = req.provider.clone();
+    let res = execute_completion(req).await?;
+    record_ai_usage(&state, &provider, &res.model, res.tokens_used, "completion");
+    Ok(res)
 }
 
 #[tauri::command]
 pub async fn test_ai_connection(
+    state: State<'_, DbState>,
     provider: String,
     model: String,
     base_url: String,
 ) -> Result<String, String> {
     let res = execute_completion(AiCompletionRequest {
-        provider,
+        provider: provider.clone(),
         model,
         base_url,
         system_prompt: "You are a connectivity test. Reply with 'OK'.".to_string(),
@@ -42,7 +89,51 @@ pub async fn test_ai_connection(
         json_mode: false,
     })
     .await?;
+    record_ai_usage(&state, &provider, &res.model, res.tokens_used, "connection_test");
     Ok(format!("Connected ({} tokens used): {}", res.tokens_used, res.content))
+}
+
+#[tauri::command]
+pub fn get_ai_usage_summary(state: State<'_, DbState>) -> Result<AiUsageSummary, String> {
+    let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    ensure_ai_usage_table(&conn);
+
+    let (total_calls, total_tokens): (i64, i64) = conn
+        .query_row(
+            "SELECT COUNT(1), COALESCE(SUM(tokens_used), 0) FROM ai_usage_logs",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap_or((0, 0));
+
+    let mut stmt = conn
+        .prepare(
+            "SELECT provider, model, COUNT(1) as calls, COALESCE(SUM(tokens_used), 0) as tokens, MAX(created_at) as last_used
+             FROM ai_usage_logs
+             GROUP BY provider, model
+             ORDER BY tokens DESC, calls DESC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let by_model = stmt
+        .query_map([], |r| {
+            Ok(AiModelUsageRow {
+                provider: r.get(0)?,
+                model: r.get(1)?,
+                calls: r.get(2)?,
+                total_tokens: r.get(3)?,
+                last_used_at: r.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .filter_map(|r| r.ok())
+        .collect();
+
+    Ok(AiUsageSummary {
+        total_calls,
+        total_tokens,
+        by_model,
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -513,6 +604,63 @@ pub fn write_project_files_batch(
     })
 }
 
+#[tauri::command]
+pub fn create_project_folder(folder_path: String, relative_path: String) -> Result<(), String> {
+    let project_dir = std::path::Path::new(&folder_path);
+    if !project_dir.exists() || !project_dir.is_dir() {
+        return Err("Target project folder does not exist on disk".to_string());
+    }
+    let rel = crate::filesystem::validate_relative_path(&relative_path)?;
+    let target = crate::filesystem::ensure_within_workspace(project_dir, &project_dir.join(&rel))?;
+    std::fs::create_dir_all(&target)
+        .map_err(|e| format!("Failed to create folder '{}': {e}", target.display()))
+}
+
+#[tauri::command]
+pub fn rename_project_path(
+    folder_path: String,
+    old_relative_path: String,
+    new_relative_path: String,
+) -> Result<(), String> {
+    let project_dir = std::path::Path::new(&folder_path);
+    if !project_dir.exists() || !project_dir.is_dir() {
+        return Err("Target project folder does not exist on disk".to_string());
+    }
+    let old_rel = crate::filesystem::validate_relative_path(&old_relative_path)?;
+    let new_rel = crate::filesystem::validate_relative_path(&new_relative_path)?;
+    let src = crate::filesystem::ensure_within_workspace(project_dir, &project_dir.join(&old_rel))?;
+    let dst = crate::filesystem::ensure_within_workspace(project_dir, &project_dir.join(&new_rel))?;
+    if !src.exists() {
+        return Err("Source file or folder does not exist".to_string());
+    }
+    if dst.exists() {
+        return Err("Destination path already exists".to_string());
+    }
+    if let Some(parent) = dst.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create destination parent folder: {e}"))?;
+    }
+    std::fs::rename(&src, &dst).map_err(|e| format!("Failed to rename: {e}"))
+}
+
+#[tauri::command]
+pub fn delete_project_path(folder_path: String, relative_path: String) -> Result<(), String> {
+    let project_dir = std::path::Path::new(&folder_path);
+    if !project_dir.exists() || !project_dir.is_dir() {
+        return Err("Target project folder does not exist on disk".to_string());
+    }
+    let rel = crate::filesystem::validate_relative_path(&relative_path)?;
+    let target = crate::filesystem::ensure_within_workspace(project_dir, &project_dir.join(&rel))?;
+    if !target.exists() {
+        return Ok(());
+    }
+    if target.is_dir() {
+        std::fs::remove_dir_all(&target).map_err(|e| format!("Failed to delete folder: {e}"))
+    } else {
+        std::fs::remove_file(&target).map_err(|e| format!("Failed to delete file: {e}"))
+    }
+}
+
 #[derive(Debug, Serialize)]
 pub struct TerminalExecResult {
     pub command_label: String,
@@ -581,7 +729,7 @@ pub async fn install_cli_tool(tool: String) -> Result<TerminalExecResult, String
 }
 
 #[cfg(target_os = "windows")]
-fn resolve_fresh_windows_path() -> String {
+pub(crate) fn resolve_fresh_windows_path() -> String {
     let ps = std::process::Command::new("powershell")
         .args([
             "-NoProfile",
@@ -634,22 +782,75 @@ pub async fn run_user_terminal_command(
         };
 
         let started = std::time::Instant::now();
-        let out = match shell.as_str() {
-            "powershell" => std::process::Command::new("powershell")
-                .args(["-NoProfile", "-Command", &command])
-                .current_dir(&work_dir)
-                .output(),
-            "cmd" => std::process::Command::new("cmd")
-                .args(["/C", &command])
-                .current_dir(&work_dir)
-                .output(),
-            "gitbash" => std::process::Command::new(resolve_git_bash_path())
-                .args(["-lc", &command])
-                .current_dir(&work_dir)
-                .output(),
-            _ => return Err(format!("Unsupported shell '{shell}'")),
+        let mut extra_bins: Vec<std::path::PathBuf> = Vec::new();
+        let mut virtual_env_dir: Option<std::path::PathBuf> = None;
+
+        for venv_name in [".venv", "venv"] {
+            let venv_root = work_dir.join(venv_name);
+            #[cfg(target_os = "windows")]
+            let bin_dir = venv_root.join("Scripts");
+            #[cfg(not(target_os = "windows"))]
+            let bin_dir = venv_root.join("bin");
+            if bin_dir.exists() && bin_dir.is_dir() {
+                extra_bins.push(bin_dir);
+                virtual_env_dir = Some(venv_root);
+                break;
+            }
         }
-        .map_err(|e| format!("Failed to execute {shell}: {e}"))?;
+        let node_bin = work_dir.join("node_modules").join(".bin");
+        if node_bin.exists() && node_bin.is_dir() {
+            extra_bins.push(node_bin);
+        }
+
+        #[cfg(target_os = "windows")]
+        let base_path = {
+            let p = resolve_fresh_windows_path();
+            if p.is_empty() {
+                std::env::var("PATH").unwrap_or_default()
+            } else {
+                p
+            }
+        };
+        #[cfg(not(target_os = "windows"))]
+        let base_path = std::env::var("PATH").unwrap_or_default();
+
+        let sep = if cfg!(target_os = "windows") { ";" } else { ":" };
+        let combined_path = if extra_bins.is_empty() {
+            base_path
+        } else {
+            let prefix = extra_bins
+                .iter()
+                .map(|p| p.to_string_lossy().to_string())
+                .collect::<Vec<_>>()
+                .join(sep);
+            format!("{prefix}{sep}{base_path}")
+        };
+
+        let mut proc_cmd = match shell.as_str() {
+            "powershell" => {
+                let mut c = std::process::Command::new("powershell");
+                c.args(["-NoProfile", "-Command", &command]);
+                c
+            }
+            "cmd" => {
+                let mut c = std::process::Command::new("cmd");
+                c.args(["/C", &command]);
+                c
+            }
+            "gitbash" => {
+                let mut c = std::process::Command::new(resolve_git_bash_path());
+                c.args(["-lc", &command]);
+                c
+            }
+            _ => return Err(format!("Unsupported shell '{shell}'")),
+        };
+        proc_cmd.current_dir(&work_dir).env("PATH", &combined_path);
+        if let Some(venv) = virtual_env_dir {
+            proc_cmd.env("VIRTUAL_ENV", venv);
+        }
+        let out = proc_cmd
+            .output()
+            .map_err(|e| format!("Failed to execute {shell}: {e}"))?;
 
         Ok(TerminalExecResult {
             command_label: command,

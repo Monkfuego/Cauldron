@@ -102,15 +102,21 @@ export function parseCodeStudioAiResponse(raw: string): CodeStudioPlanResponse {
     .trim();
 
   const parsed = JSON.parse(cleaned) as Partial<CodeStudioPlanResponse>;
-  const files: GeneratedCodeFile[] = Array.isArray(parsed.files)
+  const rawFiles: GeneratedCodeFile[] = Array.isArray(parsed.files)
     ? parsed.files
         .filter((f) => f && typeof f.relative_path === "string" && typeof f.content === "string")
         .map((f) => ({
-          relative_path: f.relative_path.replace(/^\/+/, ""),
+          relative_path: f.relative_path.replace(/\\/g, "/").replace(/^\/+/, "").trim(),
           content: f.content,
-          action: f.action === "modify" ? "modify" : "create",
+          action: f.action === "modify" ? ("modify" as const) : ("create" as const),
         }))
+        .filter((f) => f.relative_path.length > 0)
     : [];
+  const fileMap = new Map<string, GeneratedCodeFile>();
+  for (const f of rawFiles) {
+    fileMap.set(f.relative_path, f);
+  }
+  const files = Array.from(fileMap.values());
 
   return {
     plan_summary: typeof parsed.plan_summary === "string" ? parsed.plan_summary : "Generated implementation plan.",
@@ -118,4 +124,49 @@ export function parseCodeStudioAiResponse(raw: string): CodeStudioPlanResponse {
     files,
     run_command: typeof parsed.run_command === "string" ? parsed.run_command : undefined,
   };
+}
+
+export interface FileTreeNode {
+  name: string;
+  path: string;
+  isDir: boolean;
+  children: FileTreeNode[];
+}
+
+/** Builds a sorted VS Code-style hierarchical folder/file tree from flat relative paths. */
+export function buildFileTree(relativePaths: string[]): FileTreeNode[] {
+  const root: FileTreeNode[] = [];
+
+  for (const rawPath of relativePaths) {
+    const isExplicitDir = rawPath.endsWith("/") || rawPath.endsWith("\\");
+    const clean = rawPath.replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+    if (!clean) continue;
+    const parts = clean.split("/").filter(Boolean);
+    let currentLevel = root;
+    let accPath = "";
+
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      accPath = accPath ? `${accPath}/${part}` : part;
+      const isDir = isExplicitDir || i < parts.length - 1;
+      let existing = currentLevel.find((n) => n.name === part && n.isDir === isDir);
+      if (!existing) {
+        existing = { name: part, path: accPath, isDir, children: [] };
+        currentLevel.push(existing);
+      }
+      currentLevel = existing.children;
+    }
+  }
+
+  const sortNodes = (nodes: FileTreeNode[]) => {
+    nodes.sort((a, b) => {
+      if (a.isDir !== b.isDir) return a.isDir ? -1 : 1;
+      return a.name.localeCompare(b.name, undefined, { sensitivity: "base" });
+    });
+    for (const node of nodes) {
+      if (node.isDir) sortNodes(node.children);
+    }
+  };
+  sortNodes(root);
+  return root;
 }

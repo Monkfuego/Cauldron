@@ -289,6 +289,18 @@ export const api = {
   checkAiApiKey: (provider: string) => invoke<boolean>("check_ai_api_key", { provider }),
   testAiConnection: (provider: string, model: string, baseUrl: string) =>
     invoke<string>("test_ai_connection", { provider, model, baseUrl }),
+  getAiUsageSummary: () =>
+    invoke<{
+      total_calls: number;
+      total_tokens: number;
+      by_model: {
+        provider: string;
+        model: string;
+        calls: number;
+        total_tokens: number;
+        last_used_at: string;
+      }[];
+    }>("get_ai_usage_summary"),
   runAiCompletion: (req: {
     provider: string;
     model: string;
@@ -469,6 +481,12 @@ export const api = {
       created_files: string[];
       skipped_existing_files: string[];
     }>("write_project_files_batch", { folderPath, files, overwriteExisting }),
+  createProjectFolder: (folderPath: string, relativePath: string) =>
+    invoke<void>("create_project_folder", { folderPath, relativePath }),
+  renameProjectPath: (folderPath: string, oldRelativePath: string, newRelativePath: string) =>
+    invoke<void>("rename_project_path", { folderPath, oldRelativePath, newRelativePath }),
+  deleteProjectPath: (folderPath: string, relativePath: string) =>
+    invoke<void>("delete_project_path", { folderPath, relativePath }),
   listPortfolioItems: () => invoke<PortfolioItem[]>("list_portfolio_items"),
   savePortfolioItem: (input: {
     id?: string | null;
@@ -571,9 +589,30 @@ export const api = {
   ) => invoke<string>("start_mock_server", { port, endpoints }),
   stopMockServer: () => invoke<void>("stop_mock_server"),
   getMockServerStatus: () => invoke<string | null>("get_mock_server_status"),
-  runInfraReadonlyCommand: (action: "docker_ps" | "docker_compose_ps" | "kubectl_pods" | "kubectl_svc", folderPath = "") =>
+  runInfraReadonlyCommand: (
+    action:
+      | "docker_ps"
+      | "docker_images"
+      | "docker_compose_ps"
+      | "docker_compose_up"
+      | "docker_compose_down"
+      | "kubectl_context"
+      | "kubectl_nodes"
+      | "kubectl_pods"
+      | "kubectl_svc"
+      | "kubectl_events",
+    folderPath = ""
+  ) =>
     invoke<{ command_label: string; success: boolean; stdout: string; stderr: string }>(
       "run_infra_readonly_command",
+      { action, folderPath }
+    ),
+  runTerraformCommand: (
+    action: "version" | "init" | "fmt" | "validate" | "plan" | "apply" | "destroy" | "output" | "state_list",
+    folderPath = ""
+  ) =>
+    invoke<{ command_label: string; success: boolean; stdout: string; stderr: string }>(
+      "run_terraform_command",
       { action, folderPath }
     ),
   setDiscordPresence: (clientId: string, details: string, state: string, largeImage?: string) =>

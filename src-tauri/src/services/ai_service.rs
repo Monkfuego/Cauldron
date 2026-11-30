@@ -1,7 +1,15 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 const KEYRING_SERVICE: &str = "com.rexxos.desktop";
+
+static MEMORY_KEY_CACHE: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+
+fn key_cache() -> &'static Mutex<HashMap<String, String>> {
+    MEMORY_KEY_CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct AiCompletionRequest {
@@ -22,22 +30,46 @@ pub struct AiCompletionResponse {
 }
 
 pub fn store_api_key(provider: &str, api_key: &str) -> Result<(), String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &format!("ai_key_{provider}"))
+    let trimmed = api_key.trim().to_string();
+    let p = provider.trim().to_string();
+    if let Ok(mut guard) = key_cache().lock() {
+        if trimmed.is_empty() {
+            guard.remove(&p);
+        } else {
+            guard.insert(p.clone(), trimmed.clone());
+        }
+    }
+
+    let entry = keyring::Entry::new(KEYRING_SERVICE, &format!("ai_key_{p}"))
         .map_err(|e| format!("Keyring init failed: {e}"))?;
-    if api_key.trim().is_empty() {
+    if trimmed.is_empty() {
         let _ = entry.delete_credential();
         return Ok(());
     }
     entry
-        .set_password(api_key.trim())
+        .set_password(&trimmed)
         .map_err(|e| format!("Failed to store API key in OS credential store: {e}"))
 }
 
 pub fn get_api_key(provider: &str) -> Result<Option<String>, String> {
-    let entry = keyring::Entry::new(KEYRING_SERVICE, &format!("ai_key_{provider}"))
+    let p = provider.trim().to_string();
+    if let Ok(guard) = key_cache().lock() {
+        if let Some(cached) = guard.get(&p) {
+            if !cached.trim().is_empty() {
+                return Ok(Some(cached.clone()));
+            }
+        }
+    }
+
+    let entry = keyring::Entry::new(KEYRING_SERVICE, &format!("ai_key_{p}"))
         .map_err(|e| format!("Keyring init failed: {e}"))?;
     match entry.get_password() {
-        Ok(secret) if !secret.trim().is_empty() => Ok(Some(secret)),
+        Ok(secret) if !secret.trim().is_empty() => {
+            if let Ok(mut guard) = key_cache().lock() {
+                guard.insert(p, secret.clone());
+            }
+            Ok(Some(secret))
+        }
         Ok(_) => Ok(None),
         Err(keyring::Error::NoEntry) => Ok(None),
         Err(e) => Err(format!("Failed to read API key from OS credential store: {e}")),
@@ -188,12 +220,21 @@ async fn call_gemini(
     api_key: &str,
     req: &AiCompletionRequest,
 ) -> Result<AiCompletionResponse, String> {
-    let base = if req.base_url.trim().is_empty() {
-        "https://generativelanguage.googleapis.com/v1beta"
+    let raw_base = req.base_url.trim().trim_end_matches('/');
+    let base = if raw_base.is_empty() {
+        "https://generativelanguage.googleapis.com/v1beta".to_string()
+    } else if raw_base == "https://generativelanguage.googleapis.com" {
+        "https://generativelanguage.googleapis.com/v1beta".to_string()
     } else {
-        req.base_url.trim_end_matches('/')
+        raw_base.to_string()
     };
-    let url = format!("{base}/models/{}:generateContent", req.model);
+    let clean_model = req
+        .model
+        .trim()
+        .to_lowercase()
+        .trim_start_matches("models/")
+        .replace(' ', "-");
+    let url = format!("{base}/models/{clean_model}:generateContent");
 
     let mut gen_config = serde_json::json!({
         "temperature": req.temperature.unwrap_or(0.2)

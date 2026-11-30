@@ -113,7 +113,15 @@ export const LlmAgentsPage: React.FC = () => {
             </thead>
             <tbody>
               {AGENT_MODELS_MATRIX.map((m) => (
-                <tr key={m.id} className="border-b border-[var(--border)]/50">
+                <tr
+                  key={m.id}
+                  onClick={() => {
+                    navigator.clipboard.writeText(m.modelId);
+                    addToast({ type: "success", title: `Copied ${m.modelId}` });
+                  }}
+                  title="Click to copy model ID"
+                  className="border-b border-[var(--border)]/50 hover:bg-[var(--surface-elevated)]/40 cursor-pointer transition-colors"
+                >
                   <td className="py-2 pr-3">
                     <div className="font-semibold flex items-center gap-1.5">
                       <ServiceLogo name={m.provider} className="w-3.5 h-3.5 shrink-0" />
