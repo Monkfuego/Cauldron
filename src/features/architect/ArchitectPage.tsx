@@ -22,7 +22,7 @@ import {
   Input,
   Textarea,
 } from "@/components/ui/Primitives";
-import { slugify } from "@/utils/format";
+import { convertCurrency, slugify } from "@/utils/format";
 
 const EXAMPLE_REQUEST =
   "A client (MedSupply India) wants an e-commerce website for surgical supplies. They have 200 products, need product filtering, an admin panel, quotation requests for some products, online payments for others, SEO, and deployment.";
@@ -77,7 +77,8 @@ export const ArchitectPage: React.FC = () => {
       setProjectName(result.parsed.project_name);
       setClientName(result.parsed.client_name || "");
       setClientCompany(result.parsed.client_company || "");
-      setAgreedValue(String(result.parsed.estimated_budget_inr ?? 0));
+      const targetCur = settings.default_currency || "INR";
+      setAgreedValue(String(convertCurrency(result.parsed.estimated_budget_inr ?? 0, "INR", targetCur)));
       setSelectedCats(result.classification.category_ids);
       setClarificationAnswers({});
       addToast({

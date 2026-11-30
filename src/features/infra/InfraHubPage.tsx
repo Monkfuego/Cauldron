@@ -22,6 +22,7 @@ import {
 import { useAppStore } from "@/stores/useAppStore";
 import type { Project } from "@/types";
 import { Badge, Button, Card, Select } from "@/components/ui/Primitives";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
 
 type InfraTab = "docker" | "kubernetes" | "queues" | "cloud_compare";
 
@@ -113,7 +114,10 @@ export const InfraHubPage: React.FC = () => {
           return (
             <Card key={c.key} className="p-3 text-xs flex items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="font-semibold">{c.label}</div>
+                <div className="font-semibold flex items-center gap-1.5">
+                  <ServiceLogo name={c.key} className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{c.label}</span>
+                </div>
                 <div className="text-[10px] text-[var(--text-muted)] truncate">{st?.version ?? "Checking..."}</div>
               </div>
               <Badge variant={st?.installed ? "success" : "muted"}>{st?.installed ? "Ready" : "Missing"}</Badge>

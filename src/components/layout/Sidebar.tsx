@@ -42,8 +42,8 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     title: "Workspace",
     items: [
       { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="w-3.5 h-3.5" strokeWidth={1.75} /> },
-      { id: "architect", label: "Project Architect", icon: <Compass className="w-3.5 h-3.5" strokeWidth={1.75} />, badge: "Core" },
-      { id: "code_studio", label: "Code Studio", icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} />, badge: "IDE" },
+      { id: "architect", label: "Project Architect", icon: <Compass className="w-3.5 h-3.5" strokeWidth={1.75} /> },
+      { id: "code_studio", label: "Code Studio", icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "projects", label: "Projects", icon: <Briefcase className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "playbooks", label: "Playbooks", icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "forms", label: "Intake Forms", icon: <ClipboardList className="w-3.5 h-3.5" strokeWidth={1.75} /> },
@@ -127,7 +127,7 @@ export const Sidebar: React.FC = () => {
         {NAV_SECTIONS.map((section) => (
           <div key={section.title} className="space-y-0.5">
             {!sidebarCollapsed && (
-              <div className="px-2.5 pt-1 pb-1 text-[10px] font-semibold uppercase tracking-wider text-[var(--text-muted)]/70">
+              <div className="px-2.5 pt-1 pb-1 text-[10px] font-mono font-semibold uppercase tracking-widest text-[var(--text-muted)]/75">
                 {section.title}
               </div>
             )}
@@ -139,10 +139,10 @@ export const Sidebar: React.FC = () => {
                   onClick={() => navigate(item.id)}
                   title={sidebarCollapsed ? item.label : undefined}
                   className={cn(
-                    "relative w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium transition-all duration-150 cursor-pointer",
+                    "relative w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-[4px] text-[12px] font-medium transition-colors duration-100 cursor-pointer",
                     isActive
-                      ? "bg-[var(--accent)] text-[var(--text)] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)]/70"
+                      ? "bg-[var(--accent)] text-[var(--text)]"
+                      : "text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)]/60"
                   )}
                 >
                   {isActive && (
@@ -155,7 +155,7 @@ export const Sidebar: React.FC = () => {
                     <>
                       <span className="flex-1 text-left truncate">{item.label}</span>
                       {item.badge && (
-                        <span className="text-[9px] px-1.5 py-0.5 rounded-md bg-[var(--primary)]/15 text-blue-400 border border-[var(--primary)]/25 font-semibold tracking-wide">
+                        <span className="text-[9px] px-1.5 py-0.5 rounded-[4px] bg-[#8B5CF6]/15 text-[#C4B5FD] border border-[#8B5CF6]/30 font-mono font-semibold tracking-wide">
                           {item.badge}
                         </span>
                       )}

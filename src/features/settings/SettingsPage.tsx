@@ -17,6 +17,7 @@ import { api } from "@/services/api";
 import { CLOUD_PROVIDER_SPECS } from "@/services/integrations/cloudProviders";
 import { useAppStore } from "@/stores/useAppStore";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/Primitives";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
 import { downloadJson } from "@/utils/format";
 
 const PROVIDER_DEFAULTS: Record<string, { model: string; baseUrl: string }> = {
@@ -254,6 +255,8 @@ export const SettingsPage: React.FC = () => {
               <option value="USD">USD ($)</option>
               <option value="EUR">EUR (€)</option>
               <option value="GBP">GBP (£)</option>
+              <option value="EUR">EUR (€)</option>
+              <option value="GBP">GBP (£)</option>
             </Select>
           </div>
         </div>
@@ -390,7 +393,10 @@ export const SettingsPage: React.FC = () => {
             return (
               <div key={spec.id} className="p-3.5 rounded-lg bg-[var(--bg)] border border-[var(--border)] space-y-2 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="font-semibold">{spec.name}</span>
+                  <span className="font-semibold flex items-center gap-1.5">
+                    <ServiceLogo name={spec.cliBinary} className="w-3.5 h-3.5 shrink-0" />
+                    {spec.name}
+                  </span>
                   <Badge variant={st?.installed ? "success" : "muted"}>
                     {st?.installed ? "CLI Ready" : "Not Installed"}
                   </Badge>
@@ -445,6 +451,7 @@ export const SettingsPage: React.FC = () => {
             const st = cliStatus[statusKey];
             return (
               <div key={tool} className="flex items-center gap-1.5 px-2.5 py-1 rounded bg-[var(--bg)] border border-[var(--border)]">
+                <ServiceLogo name={tool} className="w-3.5 h-3.5 shrink-0" />
                 <span className="font-mono font-medium">{tool}</span>
                 <Badge variant={st?.installed ? "success" : "muted"}>
                   {st?.installed ? "Ready" : "Missing"}
@@ -488,7 +495,8 @@ export const SettingsPage: React.FC = () => {
       {/* Discord Rich Presence */}
       <Card className="p-5 space-y-3">
         <div className="flex items-center justify-between">
-          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          <div className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-2">
+            <ServiceLogo name="discord" className="w-4 h-4" />
             Discord Rich Presence (Live Status)
           </div>
           <Badge variant={form.discord_rpc_enabled && form.discord_client_id ? "success" : "muted"}>

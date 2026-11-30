@@ -40,6 +40,9 @@ pub fn run() {
             commands::bridge_commands::ai_complete,
             // Dashboard & Settings
             commands::dashboard_commands::get_dashboard_stats,
+            commands::dashboard_commands::get_live_exchange_rates,
+            commands::dashboard_commands::get_live_tech_news,
+            commands::dashboard_commands::get_live_market_quotes,
             commands::dashboard_commands::get_app_settings,
             commands::dashboard_commands::update_app_settings,
             commands::dashboard_commands::backup_database,

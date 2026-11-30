@@ -18,6 +18,26 @@ import {
 import { useAppStore } from "@/stores/useAppStore";
 import type { Project } from "@/types";
 import { Badge, Button, Card, Select, Textarea } from "@/components/ui/Primitives";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
+
+function getDbLogoKey(name: string): string {
+  const n = name.toLowerCase();
+  if (n.includes("supabase")) return "supabase";
+  if (n.includes("neon")) return "neon";
+  if (n.includes("turso") || n.includes("sqlite")) return "turso";
+  if (n.includes("planetscale")) return "planetscale";
+  if (n.includes("mysql")) return "mysql";
+  if (n.includes("oracle")) return "oci";
+  if (n.includes("aws") || n.includes("dynamodb") || n.includes("aurora")) return "aws";
+  if (n.includes("firebase") || n.includes("firestore")) return "firebase";
+  if (n.includes("mongo")) return "mongodb";
+  if (n.includes("redis") || n.includes("upstash")) return "redis";
+  if (n.includes("duckdb")) return "duckdb";
+  if (n.includes("bigquery")) return "bigquery";
+  if (n.includes("qdrant") || n.includes("pinecone")) return "qdrant";
+  if (n.includes("postgres")) return "postgres";
+  return name.split(/[\s/(]+/)[0] || "db";
+}
 
 const CATEGORIES: ("All" | DbCategory)[] = [
   "All",
@@ -200,7 +220,10 @@ export const DatabaseHubPage: React.FC = () => {
               }`}
             >
               <div className="flex items-start justify-between gap-2">
-                <div className="text-xs font-semibold text-[var(--text)]">{db.name}</div>
+                <div className="text-xs font-semibold text-[var(--text)] flex items-center gap-2">
+                  <ServiceLogo name={getDbLogoKey(db.name)} className="w-4 h-4" />
+                  <span>{db.name}</span>
+                </div>
                 <Badge variant="info">{db.category}</Badge>
               </div>
               <div className="text-[11px] text-[var(--text-muted)] mt-1 line-clamp-2">{db.bestFor}</div>
@@ -213,7 +236,10 @@ export const DatabaseHubPage: React.FC = () => {
           <Card className="p-5 space-y-4 text-xs">
             <div className="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-[var(--border)]">
               <div>
-                <h2 className="text-sm font-semibold text-[var(--text)]">{selected.name}</h2>
+                <h2 className="text-sm font-semibold text-[var(--text)] flex items-center gap-2">
+                  <ServiceLogo name={getDbLogoKey(selected.name)} className="w-4 h-4" />
+                  <span>{selected.name}</span>
+                </h2>
                 <div className="text-[11px] text-[var(--text-muted)] mt-0.5">
                   Engines: {selected.engines.join(", ")} · Free Tier: {selected.freeTier}
                 </div>

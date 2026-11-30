@@ -17,6 +17,7 @@ import { api } from "@/services/api";
 import { useAppStore } from "@/stores/useAppStore";
 import type { PortfolioItem, Project } from "@/types";
 import { Badge, Button, Card, Input, Modal, Select, Textarea } from "@/components/ui/Primitives";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
 import { downloadJson, slugify } from "@/utils/format";
 
 type HostingTab = "hosting" | "portfolio";
@@ -274,16 +275,19 @@ export const HostingPortfolioPage: React.FC = () => {
         <div className="space-y-4">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
-              { name: "Vercel CLI", key: "vercel", install: "npm i -g vercel" },
-              { name: "Netlify CLI", key: "netlify", install: "npm i -g netlify-cli" },
-              { name: "GCP gcloud", key: "gcloud", install: "Google Cloud SDK" },
-              { name: "Oracle OCI", key: "oci", install: "OCI CLI" },
+              { name: "Vercel CLI", key: "vercel", logo: "vercel", install: "npm i -g vercel" },
+              { name: "Netlify CLI", key: "netlify", logo: "netlify", install: "npm i -g netlify-cli" },
+              { name: "GCP gcloud", key: "gcloud", logo: "gcp", install: "Google Cloud SDK" },
+              { name: "Oracle OCI", key: "oci", logo: "oci", install: "OCI CLI" },
             ].map((tool) => {
               const st = cliStatus[tool.key];
               return (
                 <Card key={tool.key} className="p-3.5 text-xs space-y-1">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold">{tool.name}</span>
+                    <span className="font-semibold flex items-center gap-1.5">
+                      <ServiceLogo name={tool.logo} className="w-3.5 h-3.5" />
+                      {tool.name}
+                    </span>
                     <Badge variant={st?.installed ? "success" : "muted"}>
                       {st?.installed ? "Ready" : "Missing"}
                     </Badge>

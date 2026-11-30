@@ -6,7 +6,6 @@ import {
   Check,
   Copy,
   ExternalLink,
-  GitBranch,
   GitCommit,
   GitPullRequest,
   HelpCircle,
@@ -19,6 +18,7 @@ import { filterGitHelpbook } from "@/services/github/gitHelpbookCatalog";
 import { useAppStore } from "@/stores/useAppStore";
 import type { Project } from "@/types";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/Primitives";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
 
 export const GitHubHubPage: React.FC = () => {
   const { addToast, selectedProjectId: globalProjectId, setSelectedProjectId: setGlobalProjectId } =
@@ -105,8 +105,8 @@ export const GitHubHubPage: React.FC = () => {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-semibold text-[var(--text)] flex items-center gap-2">
-            <GitBranch className="w-4 h-4 text-[var(--primary)]" />
-            GitHub, History Tree & Pull Requests
+            <ServiceLogo name="github" className="w-5 h-5" />
+            GitHub, History Tree &amp; Pull Requests
           </h1>
           <p className="text-xs text-[var(--text-muted)]">
             Visual commit/branch graph, Pull Requests (`gh`), 1-click Git operations, and searchable GitHub Helpbook

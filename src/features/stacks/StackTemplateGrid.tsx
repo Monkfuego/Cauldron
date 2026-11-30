@@ -5,6 +5,31 @@ import { APP_STACKS_CATALOG } from "@/services/stacks/appStacksCatalog";
 import { useAppStore } from "@/stores/useAppStore";
 import type { Project } from "@/types";
 import { Badge, Button, Card, Select } from "@/components/ui/Primitives";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
+
+function getStackLogoKey(name: string, tags: string[]): string | null {
+  const hay = `${name} ${tags.join(" ")}`.toLowerCase();
+  if (hay.includes("flutter")) return "flutter";
+  if (hay.includes("tauri")) return "tauri";
+  if (hay.includes("next")) return "nextjs";
+  if (hay.includes("react")) return "react";
+  if (hay.includes("auth0")) return "auth0";
+  if (hay.includes("clerk")) return "clerk";
+  if (hay.includes("cashfree")) return "cashfree";
+  if (hay.includes("razorpay")) return "razorpay";
+  if (hay.includes("stripe")) return "stripe";
+  if (hay.includes("resend")) return "resend";
+  if (hay.includes("github")) return "github";
+  if (hay.includes("terraform")) return "terraform";
+  if (hay.includes("docker")) return "docker";
+  if (hay.includes("kubernetes") || hay.includes("k8s")) return "kubernetes";
+  if (hay.includes("vercel")) return "vercel";
+  if (hay.includes("aws")) return "aws";
+  if (hay.includes("gcp")) return "gcp";
+  if (hay.includes("supabase")) return "supabase";
+  if (hay.includes("firebase")) return "firebase";
+  return null;
+}
 
 interface StackTemplateGridProps {
   title: string;
@@ -112,11 +137,16 @@ export const StackTemplateGrid: React.FC<StackTemplateGridProps> = ({
       )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {items.map((item) => (
+        {items.map((item) => {
+          const logoKey = getStackLogoKey(item.name, item.tags);
+          return (
           <Card key={item.id} className="p-4 space-y-3 text-xs">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="text-sm font-semibold">{item.name}</div>
+                <div className="text-sm font-semibold flex items-center gap-2">
+                  {logoKey && <ServiceLogo name={logoKey} className="w-4 h-4" />}
+                  <span>{item.name}</span>
+                </div>
                 <div className="flex flex-wrap gap-1 mt-1">
                   {item.tags.map((t) => (
                     <Badge key={t} variant="info">
@@ -156,7 +186,8 @@ export const StackTemplateGrid: React.FC<StackTemplateGridProps> = ({
               </div>
             ))}
           </Card>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

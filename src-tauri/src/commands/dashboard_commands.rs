@@ -1,8 +1,51 @@
 use crate::database::models::{ActivityLog, DashboardStats, StatusCount};
 use crate::database::DbState;
-use rusqlite::params;
+use crate::services::fx_rates::{self, ExchangeRatesPayload};
+use crate::services::market_stocks::{self, MarketQuotesPayload};
+use crate::services::tech_news::{self, TechNewsPayload};
+use rusqlite::{params, Connection};
 use std::collections::HashMap;
 use tauri::State;
+
+fn sum_converted(
+    conn: &Connection,
+    sql: &str,
+    target_currency: &str,
+    rates: &HashMap<String, f64>,
+) -> f64 {
+    let Ok(mut stmt) = conn.prepare(sql) else {
+        return 0.0;
+    };
+    let rows = stmt
+        .query_map([], |row| {
+            let cur: String = row.get(0)?;
+            let amt: f64 = row.get(1)?;
+            Ok((cur, amt))
+        })
+        .ok();
+    match rows {
+        Some(iter) => iter
+            .filter_map(|r| r.ok())
+            .map(|(cur, amt)| fx_rates::convert_amount(amt, &cur, target_currency, rates))
+            .sum(),
+        None => 0.0,
+    }
+}
+
+#[tauri::command]
+pub async fn get_live_exchange_rates(force_refresh: Option<bool>) -> Result<ExchangeRatesPayload, String> {
+    Ok(fx_rates::get_live_rates_async(force_refresh.unwrap_or(false)).await)
+}
+
+#[tauri::command]
+pub async fn get_live_tech_news(force_refresh: Option<bool>) -> Result<TechNewsPayload, String> {
+    tech_news::get_live_tech_news_async(force_refresh.unwrap_or(false)).await
+}
+
+#[tauri::command]
+pub async fn get_live_market_quotes(force_refresh: Option<bool>) -> Result<MarketQuotesPayload, String> {
+    market_stocks::get_live_market_quotes_async(force_refresh.unwrap_or(false)).await
+}
 
 #[tauri::command]
 pub fn get_dashboard_stats(state: State<'_, DbState>) -> Result<DashboardStats, String> {
@@ -44,42 +87,6 @@ pub fn get_dashboard_stats(state: State<'_, DbState>) -> Result<DashboardStats, 
         )
         .unwrap_or(0);
 
-    let contracted_total: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(agreed_value), 0) FROM projects WHERE status NOT IN ('Cancelled','Lead')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
-    let collected_total: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) FROM payments",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
-    let pending_payments_total = (contracted_total - collected_total).max(0.0);
-
-    let monthly_collected_revenue: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0)
-             FROM payments WHERE strftime('%Y-%m', paid_at) = strftime('%Y-%m', 'now', 'localtime')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
-    let monthly_expenses: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(amount), 0)
-             FROM expenses WHERE strftime('%Y-%m', incurred_at) = strftime('%Y-%m', 'now', 'localtime')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
     let default_currency: String = conn
         .query_row(
             "SELECT value FROM app_settings WHERE key = 'default_currency'",
@@ -87,6 +94,40 @@ pub fn get_dashboard_stats(state: State<'_, DbState>) -> Result<DashboardStats, 
             |r| r.get(0),
         )
         .unwrap_or_else(|_| "INR".to_string());
+
+    let rates = fx_rates::get_rates_map_sync();
+
+    let contracted_total = sum_converted(
+        &conn,
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(agreed_value), 0) FROM projects WHERE status NOT IN ('Cancelled','Lead') GROUP BY currency",
+        &default_currency,
+        &rates,
+    );
+
+    let collected_total = sum_converted(
+        &conn,
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) FROM payments GROUP BY currency",
+        &default_currency,
+        &rates,
+    );
+
+    let pending_payments_total = (contracted_total - collected_total).max(0.0);
+
+    let monthly_collected_revenue = sum_converted(
+        &conn,
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0)
+         FROM payments WHERE strftime('%Y-%m', paid_at) = strftime('%Y-%m', 'now', 'localtime') GROUP BY currency",
+        &default_currency,
+        &rates,
+    );
+
+    let monthly_expenses = sum_converted(
+        &conn,
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(amount), 0)
+         FROM expenses WHERE strftime('%Y-%m', incurred_at) = strftime('%Y-%m', 'now', 'localtime') GROUP BY currency",
+        &default_currency,
+        &rates,
+    );
 
     let mut stmt = conn
         .prepare("SELECT status, COUNT(1) FROM projects GROUP BY status")

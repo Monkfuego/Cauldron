@@ -1,42 +1,43 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
   :root {
-    --bg: #f5f5f7;
-    --surface: rgba(255, 255, 255, 0.76);
-    --surface-elevated: rgba(244, 244, 246, 0.88);
+    --bg: #f6f6f7;
+    --surface: #ffffff;
+    --surface-elevated: #f0f0f2;
     --surface-solid: #ffffff;
-    --border: rgba(0, 0, 0, 0.09);
-    --border-subtle: rgba(0, 0, 0, 0.05);
-    --text: #111113;
+    --border: #e4e4e7;
+    --border-subtle: #f4f4f5;
+    --text: #09090b;
     --text-muted: #52525b;
-    --primary: #2563eb;
+    --primary: #7c3aed;
     --primary-foreground: #ffffff;
-    --accent: rgba(0, 0, 0, 0.06);
+    --accent: rgba(124, 58, 237, 0.10);
     --danger: #dc2626;
     --success: #16a34a;
     --warning: #d97706;
-    --glass-shadow: 0 8px 28px rgba(0, 0, 0, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-    --glass-blur: blur(16px);
+    --glass-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+    --glass-blur: blur(12px);
   }
 
   .dark {
-    --bg: #09090b;
-    --surface: rgba(22, 22, 26, 0.74);
-    --surface-elevated: rgba(34, 34, 39, 0.82);
-    --surface-solid: #141418;
-    --border: rgba(255, 255, 255, 0.09);
-    --border-subtle: rgba(255, 255, 255, 0.05);
+    --bg: #0e0e10;
+    --surface: #141417;
+    --surface-elevated: #1c1c21;
+    --surface-solid: #141417;
+    --border: #25252b;
+    --border-subtle: #1d1d22;
     --text: #f4f4f5;
     --text-muted: #a1a1aa;
-    --primary: #2563eb;
+    --primary: #8b5cf6;
     --primary-foreground: #ffffff;
-    --accent: rgba(255, 255, 255, 0.08);
+    --accent: rgba(139, 92, 246, 0.14);
     --danger: #ef4444;
     --success: #22c55e;
     --warning: #f59e0b;
-    --glass-shadow: 0 10px 30px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.09);
-    --glass-blur: blur(16px);
+    --glass-shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+    --glass-blur: blur(12px);
   }
 
   * {
@@ -45,9 +46,6 @@
 
   body {
     background-color: var(--bg);
-    background-image:
-      radial-gradient(ellipse 65% 40% at 20% 0%, rgba(255, 255, 255, 0.045) 0%, transparent 65%),
-      radial-gradient(ellipse 50% 40% at 85% 100%, rgba(255, 255, 255, 0.03) 0%, transparent 65%);
     color: var(--text);
     font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
@@ -60,27 +58,34 @@
   }
 }
 
-/* iOS-inspired neutral Liquid Glass for shell, modals, and cards */
+/* Minimalistic matte surface panels */
 .glass-panel {
-  background: linear-gradient(160deg, var(--surface) 0%, rgba(16, 16, 20, 0.66) 100%);
-  backdrop-filter: var(--glass-blur);
-  -webkit-backdrop-filter: var(--glass-blur);
-  box-shadow: var(--glass-shadow);
+  background: var(--surface);
 }
 
-:root:not(.dark) .glass-panel {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 244, 246, 0.72) 100%);
-}
-
-/* Lightweight surface card without heavy nested blur for zero-lag scrolling */
 .glass-card {
-  background: linear-gradient(165deg, rgba(28, 28, 33, 0.78) 0%, rgba(18, 18, 22, 0.84) 100%);
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  background: var(--surface);
 }
 
 :root:not(.dark) .glass-card {
-  background: linear-gradient(165deg, rgba(255, 255, 255, 0.88) 0%, rgba(248, 248, 250, 0.82) 100%);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  background: #ffffff;
+}
+
+/* Signature vertical hairline grid texture */
+.editorial-grid {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.025) 0 1px,
+    transparent 1px 28px
+  );
+}
+
+:root:not(.dark) .editorial-grid {
+  background-image: repeating-linear-gradient(
+    90deg,
+    rgba(0, 0, 0, 0.03) 0 1px,
+    transparent 1px 28px
+  );
 }
 
 /* Subtle custom scrollbars */
@@ -95,7 +100,7 @@
 
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
-  border-radius: 9999px;
+  border-radius: 3px;
 }
 
 :root:not(.dark) ::-webkit-scrollbar-thumb {

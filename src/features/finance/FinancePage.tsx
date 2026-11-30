@@ -21,7 +21,8 @@ import { buildPaymentLinkEmailHtml } from "@/services/finance/emailTemplates";
 import { useAppStore } from "@/stores/useAppStore";
 import type { Expense, FinanceSummary, Payment, Project } from "@/types";
 import { Badge, Button, Card, Input, Modal, Select, Textarea } from "@/components/ui/Primitives";
-import { formatCurrency, formatDate, todayIsoDate } from "@/utils/format";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
+import { convertCurrency, formatCurrency, formatDate, todayIsoDate } from "@/utils/format";
 
 export const FinancePage: React.FC = () => {
   const { refreshCounter, triggerRefresh, addToast } = useAppStore();
@@ -297,16 +298,20 @@ export const FinancePage: React.FC = () => {
             <h2 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
               Shareable Client Payment Links ({paymentLinks.length})
             </h2>
-            <Badge variant={cashfreeReady ? "success" : "muted"}>
+            <Badge variant={cashfreeReady ? "success" : "muted"} className="gap-1">
+              <ServiceLogo name="cashfree" className="w-3 h-3" />
               Cashfree: {cashfreeReady ? "Connected" : "Not Set"}
             </Badge>
-            <Badge variant={razorpayReady ? "success" : "muted"}>
+            <Badge variant={razorpayReady ? "success" : "muted"} className="gap-1">
+              <ServiceLogo name="razorpay" className="w-3 h-3" />
               Razorpay: {razorpayReady ? "Connected" : "Not Set"}
             </Badge>
-            <Badge variant={stripeReady ? "success" : "muted"}>
+            <Badge variant={stripeReady ? "success" : "muted"} className="gap-1">
+              <ServiceLogo name="stripe" className="w-3 h-3" />
               Stripe: {stripeReady ? "Connected" : "Not Set"}
             </Badge>
-            <Badge variant={resendReady ? "success" : "muted"}>
+            <Badge variant={resendReady ? "success" : "muted"} className="gap-1">
+              <ServiceLogo name="resend" className="w-3 h-3" />
               Resend Email: {resendReady ? "Connected" : "Not Set"}
             </Badge>
           </div>
@@ -648,13 +653,21 @@ export const FinancePage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <Select
               value={linkForm.provider}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextProv = e.target.value as "cashfree" | "razorpay" | "stripe";
+                const nextCur = nextProv === "stripe" ? "USD" : "INR";
+                const curAmt = Number(linkForm.amount);
+                const nextAmt =
+                  !Number.isNaN(curAmt) && curAmt > 0 && linkForm.currency !== nextCur
+                    ? String(convertCurrency(curAmt, linkForm.currency, nextCur))
+                    : linkForm.amount;
                 setLinkForm({
                   ...linkForm,
-                  provider: e.target.value as "cashfree" | "razorpay" | "stripe",
-                  currency: e.target.value === "stripe" ? "USD" : "INR",
-                })
-              }
+                  provider: nextProv,
+                  currency: nextCur,
+                  amount: nextAmt,
+                });
+              }}
             >
               <option value="cashfree">Cashfree (UPI / INR / Cards)</option>
               <option value="razorpay">Razorpay (UPI / INR / Global)</option>
@@ -676,12 +689,23 @@ export const FinancePage: React.FC = () => {
               placeholder="Amount (e.g. 25000)"
               required
             />
-            <Input
+            <Select
               value={linkForm.currency}
-              onChange={(e) => setLinkForm({ ...linkForm, currency: e.target.value })}
-              placeholder="INR / USD"
-              required
-            />
+              onChange={(e) => {
+                const nextCur = e.target.value;
+                const curAmt = Number(linkForm.amount);
+                const nextAmt =
+                  !Number.isNaN(curAmt) && curAmt > 0 && linkForm.currency !== nextCur
+                    ? String(convertCurrency(curAmt, linkForm.currency, nextCur))
+                    : linkForm.amount;
+                setLinkForm({ ...linkForm, currency: nextCur, amount: nextAmt });
+              }}
+            >
+              <option value="INR">INR (₹)</option>
+              <option value="USD">USD ($)</option>
+              <option value="EUR">EUR (€)</option>
+              <option value="GBP">GBP (£)</option>
+            </Select>
           </div>
           <Input
             value={linkForm.description}

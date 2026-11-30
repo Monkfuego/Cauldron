@@ -53,6 +53,9 @@ export const ArchitectureBoardPage: React.FC = () => {
   const [connectFromId, setConnectFromId] = useState<string | null>(null);
   const [mousePos, setMousePos] = useState<{ x: number; y: number } | null>(null);
   const [draggingNode, setDraggingNode] = useState<{ id: string; offsetX: number; offsetY: number } | null>(null);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [zoom, setZoom] = useState<number>(1);
+  const [panning, setPanning] = useState<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
 
   const [targetRps, setTargetRps] = useState("1000");
   const [simResult, setSimResult] = useState<SimulationResult | null>(null);
@@ -81,6 +84,37 @@ export const ArchitectureBoardPage: React.FC = () => {
     loadSaved();
   }, []);
 
+  const screenToWorld = (clientX: number, clientY: number) => {
+    if (!canvasRef.current) return { x: 0, y: 0 };
+    const rect = canvasRef.current.getBoundingClientRect();
+    return {
+      x: (clientX - rect.left - pan.x) / zoom,
+      y: (clientY - rect.top - pan.y) / zoom,
+    };
+  };
+
+  const fitView = (targetNodes: WorkflowNode[] = nodes) => {
+    if (!canvasRef.current || targetNodes.length === 0) {
+      setPan({ x: 0, y: 0 });
+      setZoom(1);
+      return;
+    }
+    const rect = canvasRef.current.getBoundingClientRect();
+    const minX = Math.min(...targetNodes.map((n) => n.x));
+    const minY = Math.min(...targetNodes.map((n) => n.y));
+    const maxX = Math.max(...targetNodes.map((n) => n.x + NODE_WIDTH));
+    const maxY = Math.max(...targetNodes.map((n) => n.y + NODE_HEIGHT));
+    const contentW = Math.max(1, maxX - minX);
+    const contentH = Math.max(1, maxY - minY);
+    const pad = 60;
+    const nextZoom = Math.min(1.1, Math.max(0.35, Math.min((rect.width - pad * 2) / contentW, (rect.height - pad * 2) / contentH)));
+    setZoom(Number(nextZoom.toFixed(2)));
+    setPan({
+      x: Math.round((rect.width - contentW * nextZoom) / 2 - minX * nextZoom),
+      y: Math.round((rect.height - contentH * nextZoom) / 2 - minY * nextZoom),
+    });
+  };
+
   const addNodeAt = (item: NodePaletteItem, x: number, y: number) => {
     const id = newId("node");
     const newNode: WorkflowNode = {
@@ -88,8 +122,8 @@ export const ArchitectureBoardPage: React.FC = () => {
       label: item.label,
       tech: item.tech,
       category: item.category,
-      x: Math.max(16, Math.round(x)),
-      y: Math.max(16, Math.round(y)),
+      x: Math.round(x / 20) * 20,
+      y: Math.round(y / 20) * 20,
       rpsCapacity: item.rpsCapacity,
       latencyMs: item.latencyMs,
       replicas: 1,
@@ -102,43 +136,69 @@ export const ArchitectureBoardPage: React.FC = () => {
   const loadTemplate = (tpl: SystemDesignTemplate) => {
     setBoardId(null);
     setBoardName(tpl.name);
-    setNodes(tpl.nodes.map((n) => ({ ...n })));
+    const nextNodes = tpl.nodes.map((n) => ({ ...n }));
+    setNodes(nextNodes);
     setEdges(tpl.edges.map((e) => ({ ...e })));
     setSimResult(null);
     setAnalysis(null);
     setSelectedNodeId(tpl.nodes[0]?.id ?? null);
     setTemplatesOpen(false);
     setStartBlank(true);
+    requestAnimationFrame(() => fitView(nextNodes));
     addToast({ type: "info", title: `Loaded template: ${tpl.name}` });
   };
 
-  const snap = (v: number) => Math.max(20, Math.round(v / 20) * 20);
+  const snap = (v: number) => Math.round(v / 20) * 20;
 
   const handleCanvasDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     const raw = e.dataTransfer.getData("application/rexx-node");
     if (!raw || !canvasRef.current) return;
     const item = JSON.parse(raw) as NodePaletteItem;
-    const rect = canvasRef.current.getBoundingClientRect();
-    addNodeAt(
-      item,
-      snap(e.clientX - rect.left - NODE_WIDTH / 2 + canvasRef.current.scrollLeft),
-      snap(e.clientY - rect.top - NODE_HEIGHT / 2 + canvasRef.current.scrollTop)
-    );
+    const pt = screenToWorld(e.clientX, e.clientY);
+    addNodeAt(item, snap(pt.x - NODE_WIDTH / 2), snap(pt.y - NODE_HEIGHT / 2));
   };
 
   const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (panning) {
+      setPan({
+        x: panning.origX + (e.clientX - panning.startX),
+        y: panning.origY + (e.clientY - panning.startY),
+      });
+      return;
+    }
     if (!canvasRef.current) return;
-    const rect = canvasRef.current.getBoundingClientRect();
-    const cx = e.clientX - rect.left + canvasRef.current.scrollLeft;
-    const cy = e.clientY - rect.top + canvasRef.current.scrollTop;
+    const pt = screenToWorld(e.clientX, e.clientY);
     if (connectFromId) {
-      setMousePos({ x: cx, y: cy });
+      setMousePos(pt);
     }
     if (!draggingNode) return;
-    const nx = snap(cx - draggingNode.offsetX);
-    const ny = snap(cy - draggingNode.offsetY);
+    const nx = snap(pt.x - draggingNode.offsetX);
+    const ny = snap(pt.y - draggingNode.offsetY);
     setNodes((prev) => prev.map((n) => (n.id === draggingNode.id ? { ...n, x: nx, y: ny } : n)));
+  };
+
+  const handleCanvasWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    if (nodes.length === 0 && !startBlank) return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      if (!canvasRef.current) return;
+      const rect = canvasRef.current.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.1 : 0.9;
+      const nextZoom = Math.min(2, Math.max(0.3, Number((zoom * factor).toFixed(2))));
+      const ratio = nextZoom / zoom;
+      setPan({
+        x: mouseX - (mouseX - pan.x) * ratio,
+        y: mouseY - (mouseY - pan.y) * ratio,
+      });
+      setZoom(nextZoom);
+    } else {
+      const dx = e.shiftKey ? e.deltaY : e.deltaX;
+      const dy = e.shiftKey ? 0 : e.deltaY;
+      setPan((prev) => ({ x: prev.x - dx, y: prev.y - dy }));
+    }
   };
 
   const handleConnectPort = (targetId: string) => {
@@ -319,7 +379,13 @@ export const ArchitectureBoardPage: React.FC = () => {
               onDragStart={(e) => {
                 e.dataTransfer.setData("application/rexx-node", JSON.stringify(item));
               }}
-              onClick={() => addNodeAt(item, 80 + (nodes.length % 4) * 190, 70 + Math.floor(nodes.length / 4) * 110)}
+              onClick={() => {
+                const rect = canvasRef.current?.getBoundingClientRect();
+                const cx = rect ? (rect.width / 2 - pan.x) / zoom : 240;
+                const cy = rect ? (rect.height / 2 - pan.y) / zoom : 160;
+                const stagger = (nodes.length % 5) * 30 - 60;
+                addNodeAt(item, cx - NODE_WIDTH / 2 + stagger, cy - NODE_HEIGHT / 2 + stagger);
+              }}
               className="p-2 rounded-md border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)] cursor-grab active:cursor-grabbing text-xs space-y-0.5"
             >
               <div className="flex items-center justify-between gap-1">
@@ -333,23 +399,44 @@ export const ArchitectureBoardPage: React.FC = () => {
           ))}
         </aside>
 
-        {/* Center: Interactive Canvas */}
+        {/* Center: Unlimited Pan / Scroll / Zoom Canvas */}
         <div
           ref={canvasRef}
           onDragOver={(e) => e.preventDefault()}
           onDrop={handleCanvasDrop}
+          onMouseDown={(e) => {
+            if (e.button !== 0 && e.button !== 1) return;
+            if (nodes.length === 0 && !startBlank) return;
+            setConnectFromId(null);
+            setPanning({ startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y });
+          }}
           onMouseMove={handleCanvasMouseMove}
-          onMouseUp={() => setDraggingNode(null)}
+          onMouseUp={() => {
+            setDraggingNode(null);
+            setPanning(null);
+          }}
+          onMouseLeave={() => {
+            setDraggingNode(null);
+            setPanning(null);
+          }}
+          onWheel={handleCanvasWheel}
           onClick={() => setConnectFromId(null)}
-          className="flex-1 relative overflow-auto bg-[var(--bg)] select-none"
+          className={`flex-1 relative bg-[var(--bg)] select-none ${
+            nodes.length === 0 && !startBlank
+              ? "overflow-y-auto"
+              : panning
+                ? "overflow-hidden cursor-grabbing"
+                : "overflow-hidden cursor-grab"
+          }`}
           style={{
-            backgroundImage: "radial-gradient(var(--border-strong) 1px, transparent 1px)",
-            backgroundSize: "20px 20px",
+            backgroundImage: "radial-gradient(var(--border) 1px, transparent 1px)",
+            backgroundSize: `${20 * zoom}px ${20 * zoom}px`,
+            backgroundPosition: `${pan.x}px ${pan.y}px`,
           }}
         >
           {/* Blank Canvas Template Chooser */}
           {nodes.length === 0 && !startBlank && (
-            <div className="p-6 max-w-4xl mx-auto space-y-4">
+            <div className="p-6 max-w-4xl mx-auto space-y-4 cursor-default">
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-semibold text-[var(--text)]">
@@ -382,11 +469,20 @@ export const ArchitectureBoardPage: React.FC = () => {
             </div>
           )}
 
-          {/* SVG Edges Layer */}
-          <svg className="absolute inset-0 w-[2000px] h-[1400px] pointer-events-none">
+          {/* Unlimited World Layer (Pan + Zoom) */}
+          {(nodes.length > 0 || startBlank) && (
+            <div
+              className="absolute left-0 top-0 pointer-events-none"
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                transformOrigin: "0 0",
+              }}
+            >
+              {/* SVG Edges Layer (overflow-visible = unlimited coordinates) */}
+              <svg width="1" height="1" className="overflow-visible pointer-events-none absolute left-0 top-0">
             <defs>
               <marker id="rexx-arrow" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto">
-                <polygon points="0 0, 8 3.5, 0 7" fill="#3b82f6" />
+                <polygon points="0 0, 8 3.5, 0 7" fill="#8B5CF6" />
               </marker>
             </defs>
             {edges.map((edge) => {
@@ -403,13 +499,26 @@ export const ArchitectureBoardPage: React.FC = () => {
               const midY = (y1 + y2) / 2;
               return (
                 <g key={edge.id} className="pointer-events-auto">
-                  <path d={path} fill="none" stroke="#3b82f6" strokeWidth="2" markerEnd="url(#rexx-arrow)" />
+                  <path d={path} fill="none" stroke="#8B5CF6" strokeWidth="1.75" markerEnd="url(#rexx-arrow)" />
+                  {edge.label && (
+                    <text
+                      x={midX}
+                      y={midY - 11}
+                      textAnchor="middle"
+                      fontSize="9"
+                      fontFamily="monospace"
+                      fill="var(--text-muted)"
+                      className="pointer-events-none"
+                    >
+                      {edge.label}
+                    </text>
+                  )}
                   <circle
                     cx={midX}
                     cy={midY}
-                    r="8"
+                    r="7"
                     fill="var(--surface)"
-                    stroke="var(--border-strong)"
+                    stroke="var(--border)"
                     className="cursor-pointer"
                     onClick={(e) => {
                       e.stopPropagation();
@@ -441,8 +550,8 @@ export const ArchitectureBoardPage: React.FC = () => {
                 <path
                   d={`M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`}
                   fill="none"
-                  stroke="#3b82f6"
-                  strokeWidth="2"
+                  stroke="#8B5CF6"
+                  strokeWidth="1.75"
                   strokeDasharray="5 5"
                 />
               );
@@ -460,18 +569,16 @@ export const ArchitectureBoardPage: React.FC = () => {
                 onMouseDown={(e) => {
                   e.stopPropagation();
                   setSelectedNodeId(node.id);
-                  if (canvasRef.current) {
-                    const rect = canvasRef.current.getBoundingClientRect();
-                    setDraggingNode({
-                      id: node.id,
-                      offsetX: e.clientX - rect.left - node.x,
-                      offsetY: e.clientY - rect.top - node.y,
-                    });
-                  }
+                  const pt = screenToWorld(e.clientX, e.clientY);
+                  setDraggingNode({
+                    id: node.id,
+                    offsetX: pt.x - node.x,
+                    offsetY: pt.y - node.y,
+                  });
                 }}
                 onClick={(e) => e.stopPropagation()}
-                className={`absolute rounded-lg bg-[var(--surface)] border p-2.5 shadow-md cursor-move flex flex-col justify-between ${
-                  isSelected ? "border-[var(--primary)] ring-1 ring-[var(--primary)]" : "border-[var(--border-strong)]"
+                className={`pointer-events-auto absolute rounded-[6px] bg-[var(--surface)] border p-2.5 cursor-move flex flex-col justify-between ${
+                  isSelected ? "border-[var(--primary)] ring-1 ring-[var(--primary)]" : "border-[var(--border)]"
                 }`}
               >
                 {/* Input Port (Left) */}
@@ -516,6 +623,58 @@ export const ArchitectureBoardPage: React.FC = () => {
               </div>
             );
           })}
+            </div>
+          )}
+
+          {/* Floating Viewport Controls (Pan / Zoom / Fit) */}
+          {(nodes.length > 0 || startBlank) && (
+            <div
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => e.stopPropagation()}
+              className="absolute bottom-3 left-3 z-10 flex items-center gap-1 px-2 py-1 rounded-[4px] bg-[var(--surface)]/95 border border-[var(--border)] text-[11px] font-mono text-[var(--text-muted)]"
+            >
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(0.3, Number((z - 0.1).toFixed(2))))}
+                className="px-1.5 py-0.5 rounded-[3px] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+                title="Zoom Out"
+              >
+                −
+              </button>
+              <span className="px-1 text-[var(--text)] tabular-nums">{Math.round(zoom * 100)}%</span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))))}
+                className="px-1.5 py-0.5 rounded-[3px] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+                title="Zoom In"
+              >
+                +
+              </button>
+              <span className="text-[var(--border)]">|</span>
+              <button
+                type="button"
+                onClick={() => fitView()}
+                className="px-1.5 py-0.5 rounded-[3px] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+                title="Fit all nodes in view"
+              >
+                Fit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPan({ x: 0, y: 0 });
+                  setZoom(1);
+                }}
+                className="px-1.5 py-0.5 rounded-[3px] hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] cursor-pointer"
+                title="Reset pan & zoom"
+              >
+                Reset
+              </button>
+              <span className="hidden sm:inline text-[10px] pl-1 opacity-75">
+                · Drag canvas to pan · Scroll / Ctrl+Wheel zoom
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Right: Inspector, Simulator & AI Rating */}

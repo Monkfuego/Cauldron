@@ -9,7 +9,7 @@ import type {
   Payment,
   Quotation,
 } from "@/types";
-import { newId, todayIsoDate } from "@/utils/format";
+import { convertCurrency, newId, todayIsoDate } from "@/utils/format";
 
 export async function listClients(): Promise<Client[]> {
   return dbQuery<Client>("SELECT * FROM clients ORDER BY updated_at DESC, name ASC");
@@ -259,77 +259,116 @@ export async function recordExpense(input: {
 }
 
 export async function getFinanceSummary(): Promise<FinanceSummary> {
-  const [expRev] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(estimated_budget), 0) as total FROM projects WHERE status != 'Cancelled'"
-  );
-  const [contracted] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(agreed_value), 0) as total FROM projects WHERE status NOT IN ('Cancelled','Lead')"
-  );
-  const [invoiced] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(amount), 0) as total FROM invoices WHERE status != 'Cancelled'"
-  );
-  // Collected revenue is strictly calculated from actual recorded payments (minus refunds)
-  const [collected] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) as total FROM payments"
-  );
-  const [expenses] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(amount), 0) as total FROM expenses"
-  );
   const [curr] = await dbQuery<{ value: string }>(
     "SELECT value FROM app_settings WHERE key = 'default_currency'"
   );
+  const targetCurrency = curr?.value || "INR";
+  const sumRows = (rows: { currency: string; total: number }[]) =>
+    rows.reduce((acc, r) => acc + convertCurrency(Number(r.total ?? 0), r.currency, targetCurrency), 0);
 
-  const monthly_revenue = await dbQuery<{ month: string; amount: number }>(
+  const expRevRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(estimated_budget), 0) as total FROM projects WHERE status != 'Cancelled' GROUP BY currency"
+  );
+  const contractedRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(agreed_value), 0) as total FROM projects WHERE status NOT IN ('Cancelled','Lead') GROUP BY currency"
+  );
+  const invoicedRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(amount), 0) as total FROM invoices WHERE status != 'Cancelled' GROUP BY currency"
+  );
+  // Collected revenue is strictly calculated from actual recorded payments (minus refunds)
+  const collectedRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) as total FROM payments GROUP BY currency"
+  );
+  const expenseRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(amount), 0) as total FROM expenses GROUP BY currency"
+  );
+
+  const rawMonthlyRev = await dbQuery<{ month: string; currency: string; amount: number }>(
     `SELECT strftime('%Y-%m', paid_at) as month,
+            COALESCE(currency, 'INR') as currency,
             COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) as amount
      FROM payments
-     GROUP BY month ORDER BY month ASC LIMIT 12`
+     GROUP BY month, currency ORDER BY month ASC`
   );
+  const monthlyRevMap = new Map<string, number>();
+  for (const r of rawMonthlyRev) {
+    monthlyRevMap.set(r.month, (monthlyRevMap.get(r.month) ?? 0) + convertCurrency(Number(r.amount), r.currency, targetCurrency));
+  }
+  const monthly_revenue = Array.from(monthlyRevMap.entries())
+    .slice(-12)
+    .map(([month, amount]) => ({ month, amount }));
 
-  const monthly_expenses = await dbQuery<{ month: string; amount: number }>(
-    `SELECT strftime('%Y-%m', incurred_at) as month, COALESCE(SUM(amount), 0) as amount
+  const rawMonthlyExp = await dbQuery<{ month: string; currency: string; amount: number }>(
+    `SELECT strftime('%Y-%m', incurred_at) as month, COALESCE(currency, 'INR') as currency, COALESCE(SUM(amount), 0) as amount
      FROM expenses
-     GROUP BY month ORDER BY month ASC LIMIT 12`
+     GROUP BY month, currency ORDER BY month ASC`
   );
+  const monthlyExpMap = new Map<string, number>();
+  for (const r of rawMonthlyExp) {
+    monthlyExpMap.set(r.month, (monthlyExpMap.get(r.month) ?? 0) + convertCurrency(Number(r.amount), r.currency, targetCurrency));
+  }
+  const monthly_expenses = Array.from(monthlyExpMap.entries())
+    .slice(-12)
+    .map(([month, amount]) => ({ month, amount }));
 
-  const revenue_by_category = await dbQuery<{ category_name: string; amount: number }>(
-    `SELECT sc.name as category_name, COALESCE(SUM(p.agreed_value), 0) as amount
+  const rawCat = await dbQuery<{ category_name: string; currency: string; amount: number }>(
+    `SELECT sc.name as category_name, COALESCE(p.currency, 'INR') as currency, COALESCE(SUM(p.agreed_value), 0) as amount
      FROM project_categories pc
      JOIN service_categories sc ON sc.id = pc.category_id
      JOIN projects p ON p.id = pc.project_id
      WHERE p.status NOT IN ('Cancelled','Lead')
-     GROUP BY sc.id ORDER BY amount DESC`
+     GROUP BY sc.id, p.currency`
   );
+  const catMap = new Map<string, number>();
+  for (const r of rawCat) {
+    catMap.set(r.category_name, (catMap.get(r.category_name) ?? 0) + convertCurrency(Number(r.amount), r.currency, targetCurrency));
+  }
+  const revenue_by_category = Array.from(catMap.entries())
+    .map(([category_name, amount]) => ({ category_name, amount }))
+    .sort((a, b) => b.amount - a.amount);
 
-  const revenue_by_client = await dbQuery<{
-    client_name: string;
-    agreed_value: number;
-    collected_amount: number;
-  }>(
-    `SELECT c.name as client_name,
-            COALESCE(SUM(p.agreed_value), 0) as agreed_value,
-            COALESCE((SELECT SUM(CASE WHEN pay.payment_type = 'Refund' THEN -pay.amount ELSE pay.amount END)
-                      FROM payments pay WHERE pay.client_id = c.id), 0) as collected_amount
+  const clientProjects = await dbQuery<{ client_name: string; currency: string; agreed_value: number }>(
+    `SELECT c.name as client_name, COALESCE(p.currency, 'INR') as currency, COALESCE(SUM(p.agreed_value), 0) as agreed_value
      FROM clients c
-     LEFT JOIN projects p ON p.client_id = c.id AND p.status != 'Cancelled'
-     GROUP BY c.id
-     HAVING agreed_value > 0 OR collected_amount > 0
-     ORDER BY collected_amount DESC`
+     JOIN projects p ON p.client_id = c.id AND p.status != 'Cancelled'
+     GROUP BY c.id, p.currency`
   );
+  const clientPayments = await dbQuery<{ client_name: string; currency: string; collected_amount: number }>(
+    `SELECT c.name as client_name, COALESCE(pay.currency, 'INR') as currency,
+            COALESCE(SUM(CASE WHEN pay.payment_type = 'Refund' THEN -pay.amount ELSE pay.amount END), 0) as collected_amount
+     FROM clients c
+     JOIN payments pay ON pay.client_id = c.id
+     GROUP BY c.id, pay.currency`
+  );
+  const clientAgg = new Map<string, { agreed_value: number; collected_amount: number }>();
+  for (const r of clientProjects) {
+    const entry = clientAgg.get(r.client_name) ?? { agreed_value: 0, collected_amount: 0 };
+    entry.agreed_value += convertCurrency(Number(r.agreed_value), r.currency, targetCurrency);
+    clientAgg.set(r.client_name, entry);
+  }
+  for (const r of clientPayments) {
+    const entry = clientAgg.get(r.client_name) ?? { agreed_value: 0, collected_amount: 0 };
+    entry.collected_amount += convertCurrency(Number(r.collected_amount), r.currency, targetCurrency);
+    clientAgg.set(r.client_name, entry);
+  }
+  const revenue_by_client = Array.from(clientAgg.entries())
+    .map(([client_name, vals]) => ({ client_name, ...vals }))
+    .filter((x) => x.agreed_value > 0 || x.collected_amount > 0)
+    .sort((a, b) => b.collected_amount - a.collected_amount);
 
-  const contractedVal = Number(contracted?.total ?? 0);
-  const collectedVal = Number(collected?.total ?? 0);
-  const totalExpVal = Number(expenses?.total ?? 0);
+  const contractedVal = sumRows(contractedRows);
+  const collectedVal = sumRows(collectedRows);
+  const totalExpVal = sumRows(expenseRows);
 
   return {
-    expected_revenue: Number(expRev?.total ?? 0),
+    expected_revenue: sumRows(expRevRows),
     contracted_revenue: contractedVal,
-    invoiced_revenue: Number(invoiced?.total ?? 0),
+    invoiced_revenue: sumRows(invoicedRows),
     collected_revenue: collectedVal,
     total_expenses: totalExpVal,
     net_profit: collectedVal - totalExpVal,
     outstanding_payments: Math.max(0, contractedVal - collectedVal),
-    currency: curr?.value || "INR",
+    currency: targetCurrency,
     monthly_revenue,
     monthly_expenses,
     revenue_by_category,

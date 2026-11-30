@@ -1,2 +1,5 @@
 pub mod ai_service;
 pub mod discord_rpc;
+pub mod fx_rates;
+pub mod market_stocks;
+pub mod tech_news;

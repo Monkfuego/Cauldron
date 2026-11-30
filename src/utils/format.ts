@@ -3,12 +3,49 @@ export function newId(prefix = ""): string {
   return prefix ? `${prefix}_${uuid.slice(0, 12)}` : uuid;
 }
 
+/** Approximate FX rates relative to 1 USD; updated dynamically via `setLiveExchangeRates`. */
+export const USD_RATES: Record<string, number> = {
+  USD: 1,
+  INR: 85,
+  EUR: 0.92,
+  GBP: 0.79,
+  SGD: 1.34,
+  AED: 3.67,
+  CAD: 1.4,
+  AUD: 1.54,
+};
+
+export function setLiveExchangeRates(rates: Record<string, number>): void {
+  for (const [k, v] of Object.entries(rates)) {
+    if (typeof v === "number" && v > 0) {
+      USD_RATES[k.toUpperCase()] = v;
+    }
+  }
+}
+
+export function convertCurrency(
+  amount: number,
+  fromCurrency = "INR",
+  toCurrency = "INR"
+): number {
+  const value = Number(amount) || 0;
+  const from = (fromCurrency || "INR").toUpperCase();
+  const to = (toCurrency || "INR").toUpperCase();
+  if (from === to || value === 0) return value;
+  const fromRate = USD_RATES[from];
+  const toRate = USD_RATES[to];
+  if (!fromRate || !toRate) return value;
+  const converted = (value / fromRate) * toRate;
+  return to === "INR" ? Math.round(converted) : Math.round(converted * 100) / 100;
+}
+
 export function formatCurrency(amount: number, currency = "INR"): string {
   try {
     return new Intl.NumberFormat(currency === "INR" ? "en-IN" : "en-US", {
       style: "currency",
       currency,
-      maximumFractionDigits: 0,
+      minimumFractionDigits: 0,
+      maximumFractionDigits: currency === "INR" ? 0 : 2,
     }).format(amount || 0);
   } catch {
     return `${currency} ${(amount || 0).toLocaleString()}`;

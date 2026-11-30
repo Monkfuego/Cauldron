@@ -603,7 +603,7 @@ ${trimmed}`;
   return (
     <div className="p-2.5 sm:p-3 w-full h-[calc(100vh-3rem)] flex flex-col gap-2 overflow-hidden">
       {/* Multi-Project Quick Tabs + Antigravity IDE Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl glass-panel border border-[var(--border)] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-[6px] glass-panel border border-[var(--border)] shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1 overflow-x-auto">
           <div className="flex items-center gap-1.5 shrink-0">
             <Code2 className="w-4 h-4 text-[var(--primary)]" />
@@ -689,7 +689,7 @@ ${trimmed}`;
           <>
             <div
               style={{ width: undefined }}
-              className="lg:w-[var(--exp-w)] shrink-0 rounded-xl glass-panel border border-[var(--border)] p-2.5 flex flex-col min-h-[180px] lg:min-h-0 text-xs"
+              className="lg:w-[var(--exp-w)] shrink-0 rounded-[6px] glass-panel border border-[var(--border)] p-2.5 flex flex-col min-h-[180px] lg:min-h-0 text-xs"
               ref={(el) => {
                 if (el) el.style.setProperty("--exp-w", `${explorerWidth}px`);
               }}
@@ -769,7 +769,7 @@ ${trimmed}`;
 
         {/* CENTER EDITOR + TERMINAL */}
         {(maximizedPane === "none" || maximizedPane === "editor" || maximizedPane === "terminal") && (
-          <div className="flex-1 min-w-0 min-h-[320px] lg:min-h-0 rounded-xl glass-panel border border-[var(--border)] flex flex-col text-xs overflow-hidden">
+          <div className="flex-1 min-w-0 min-h-[320px] lg:min-h-0 rounded-[6px] glass-panel border border-[var(--border)] flex flex-col text-xs overflow-hidden">
             {maximizedPane !== "terminal" && (
               <>
                 <div className="flex items-center justify-between px-3 py-1.5 bg-[var(--bg)] border-b border-[var(--border)] shrink-0">
@@ -998,7 +998,7 @@ ${trimmed}`;
               }}
               className={`${
                 maximizedPane === "agent" ? "flex-1" : "lg:w-[var(--agent-w)] shrink-0"
-              } min-h-[320px] lg:min-h-0 rounded-xl glass-panel border border-[var(--border)] flex flex-col text-xs overflow-hidden`}
+              } min-h-[320px] lg:min-h-0 rounded-[6px] glass-panel border border-[var(--border)] flex flex-col text-xs overflow-hidden`}
             >
               <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--border)] bg-[var(--bg)]/60 shrink-0">
                 <div className="flex items-center gap-1">

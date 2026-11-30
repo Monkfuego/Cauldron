@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useEffect, useState } from "react";
 import { api } from "@/services/api";
+import { setLiveExchangeRates } from "@/utils/format";
 import { defaultSettings, useAppStore } from "@/stores/useAppStore";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
@@ -103,6 +104,11 @@ export const App: React.FC = () => {
           discord_client_id: raw.discord_client_id || "",
         });
       })
+      .catch(() => {});
+
+    api
+      .getLiveExchangeRates()
+      .then((fx) => setLiveExchangeRates(fx.rates))
       .catch(() => {});
 
     // Prefetch lazy chunks during idle time so switching modules is instant

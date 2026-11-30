@@ -31,6 +31,39 @@ let cliStatusInflight: Promise<Record<string, { installed: boolean; version: str
 export const api = {
   // Dashboard & Settings
   getDashboardStats: () => invoke<DashboardStats>("get_dashboard_stats"),
+  getLiveExchangeRates: (forceRefresh = false) =>
+    invoke<{ base: string; rates: Record<string, number>; source: string; updated_at: string }>(
+      "get_live_exchange_rates",
+      { forceRefresh }
+    ),
+  getLiveTechNews: (forceRefresh = false) =>
+    invoke<{
+      items: {
+        id: string;
+        title: string;
+        url: string;
+        source: string;
+        category: string;
+        score: number;
+        comments: number;
+        published_at: string;
+      }[];
+      updated_at: string;
+      cached: boolean;
+    }>("get_live_tech_news", { forceRefresh }),
+  getLiveMarketQuotes: (forceRefresh = false) =>
+    invoke<{
+      quotes: {
+        symbol: string;
+        name: string;
+        price: number;
+        change: number;
+        change_percent: number;
+        currency: string;
+      }[];
+      updated_at: string;
+      cached: boolean;
+    }>("get_live_market_quotes", { forceRefresh }),
   getAppSettings: () => invoke<Record<string, string>>("get_app_settings"),
   updateAppSettings: (settings: Record<string, string>) =>
     invoke<void>("update_app_settings", { settings }),

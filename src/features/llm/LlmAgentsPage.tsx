@@ -11,6 +11,7 @@ import {
 import { useAppStore } from "@/stores/useAppStore";
 import type { Project } from "@/types";
 import { Badge, Button, Card, Select } from "@/components/ui/Primitives";
+import { ServiceLogo } from "@/components/ui/ServiceLogos";
 
 export const LlmAgentsPage: React.FC = () => {
   const { addToast } = useAppStore();
@@ -114,7 +115,10 @@ export const LlmAgentsPage: React.FC = () => {
               {AGENT_MODELS_MATRIX.map((m) => (
                 <tr key={m.id} className="border-b border-[var(--border)]/50">
                   <td className="py-2 pr-3">
-                    <div className="font-semibold">{m.provider}</div>
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <ServiceLogo name={m.provider} className="w-3.5 h-3.5 shrink-0" />
+                      {m.provider}
+                    </div>
                     <div className="font-mono text-[10px] text-[var(--primary)]">{m.modelId}</div>
                   </td>
                   <td className="py-2 pr-3 font-mono">{m.contextWindow}</td>

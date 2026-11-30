@@ -1,6 +1,6 @@
 import { dbExecute, dbQuery } from "@/services/tauriBridge";
 import type { ActivityLog, AppSettings, DashboardStats, Project, ServiceCategory } from "@/types";
-import { newId } from "@/utils/format";
+import { convertCurrency, newId } from "@/utils/format";
 
 export async function logActivity(params: {
   projectId?: string | null;
@@ -112,21 +112,31 @@ export async function getDashboardStats(): Promise<DashboardStats> {
   const [awaitingRow] = await dbQuery<{ cnt: number }>(
     "SELECT COUNT(1) as cnt FROM projects WHERE status IN ('Proposal','Review','On Hold')"
   );
-  const [contractedRow] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(agreed_value), 0) as total FROM projects WHERE status NOT IN ('Cancelled','Lead')"
-  );
-  const [collectedRow] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) as total FROM payments"
-  );
-  const [monthRevRow] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) as total FROM payments WHERE strftime('%Y-%m', paid_at) = strftime('%Y-%m', 'now', 'localtime')"
-  );
-  const [monthExpRow] = await dbQuery<{ total: number }>(
-    "SELECT COALESCE(SUM(amount), 0) as total FROM expenses WHERE strftime('%Y-%m', incurred_at) = strftime('%Y-%m', 'now', 'localtime')"
-  );
   const [currRow] = await dbQuery<{ value: string }>(
     "SELECT value FROM app_settings WHERE key = 'default_currency'"
   );
+  const targetCurrency = currRow?.value || "INR";
+
+  const contractedRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(agreed_value), 0) as total FROM projects WHERE status NOT IN ('Cancelled','Lead') GROUP BY currency"
+  );
+  const collectedRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) as total FROM payments GROUP BY currency"
+  );
+  const monthRevRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) as total FROM payments WHERE strftime('%Y-%m', paid_at) = strftime('%Y-%m', 'now', 'localtime') GROUP BY currency"
+  );
+  const monthExpRows = await dbQuery<{ currency: string; total: number }>(
+    "SELECT COALESCE(currency, 'INR') as currency, COALESCE(SUM(amount), 0) as total FROM expenses WHERE strftime('%Y-%m', incurred_at) = strftime('%Y-%m', 'now', 'localtime') GROUP BY currency"
+  );
+
+  const sumInTarget = (rows: { currency: string; total: number }[]) =>
+    rows.reduce((acc, r) => acc + convertCurrency(Number(r.total ?? 0), r.currency, targetCurrency), 0);
+
+  const contractedTotal = sumInTarget(contractedRows);
+  const collectedTotal = sumInTarget(collectedRows);
+  const monthlyRevTotal = sumInTarget(monthRevRows);
+  const monthlyExpTotal = sumInTarget(monthExpRows);
 
   const status_breakdown = await dbQuery<{ status: string; count: number }>(
     "SELECT status, COUNT(1) as count FROM projects GROUP BY status"
@@ -175,10 +185,7 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     "SELECT id, project_id, client_id, entity_type, entity_id, action, summary, created_at FROM activity_logs ORDER BY created_at DESC LIMIT 12"
   );
 
-  const pending_payments_total = Math.max(
-    0,
-    Number(contractedRow?.total ?? 0) - Number(collectedRow?.total ?? 0)
-  );
+  const pending_payments_total = Math.max(0, contractedTotal - collectedTotal);
 
   return {
     active_projects: Number(activeRow?.cnt ?? 0),
@@ -187,9 +194,9 @@ export async function getDashboardStats(): Promise<DashboardStats> {
     overdue_tasks: Number(overdueRow?.cnt ?? 0),
     awaiting_client_projects: Number(awaitingRow?.cnt ?? 0),
     pending_payments_total,
-    monthly_collected_revenue: Number(monthRevRow?.total ?? 0),
-    monthly_expenses: Number(monthExpRow?.total ?? 0),
-    default_currency: currRow?.value || "INR",
+    monthly_collected_revenue: monthlyRevTotal,
+    monthly_expenses: monthlyExpTotal,
+    default_currency: targetCurrency,
     status_breakdown,
     upcoming_deadlines,
     recent_activity,

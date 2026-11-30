@@ -481,128 +481,161 @@ pub fn record_expense(
 #[tauri::command]
 pub fn get_finance_summary(state: State<'_, DbState>) -> Result<FinanceSummary, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
-
-    let expected_revenue: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(estimated_budget), 0) FROM projects WHERE status NOT IN ('Cancelled')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
-    let contracted_revenue: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(agreed_value), 0) FROM projects WHERE status NOT IN ('Cancelled','Lead')",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
-    let invoiced_revenue: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(amount), 0) FROM invoices WHERE status != 'Cancelled'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
-    let collected_revenue: f64 = conn
-        .query_row(
-            "SELECT COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) FROM payments",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap_or(0.0);
-
-    let total_expenses: f64 = conn
-        .query_row("SELECT COALESCE(SUM(amount), 0) FROM expenses", [], |r| r.get(0))
-        .unwrap_or(0.0);
-
-    let net_profit = collected_revenue - total_expenses;
-    let outstanding_payments = (contracted_revenue - collected_revenue).max(0.0);
+    let rates = crate::services::fx_rates::get_rates_map_sync();
 
     let currency: String = conn
         .query_row("SELECT value FROM app_settings WHERE key = 'default_currency'", [], |r| r.get(0))
         .unwrap_or_else(|_| "INR".to_string());
 
+    let sum_sql = |sql: &str| -> f64 {
+        let Ok(mut st) = conn.prepare(sql) else { return 0.0; };
+        let Ok(rows) = st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?))) else {
+            return 0.0;
+        };
+        rows.filter_map(|r| r.ok())
+            .map(|(cur, amt)| crate::services::fx_rates::convert_amount(amt, &cur, &currency, &rates))
+            .sum()
+    };
+
+    let expected_revenue = sum_sql(
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(estimated_budget), 0) FROM projects WHERE status NOT IN ('Cancelled') GROUP BY currency",
+    );
+    let contracted_revenue = sum_sql(
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(agreed_value), 0) FROM projects WHERE status NOT IN ('Cancelled','Lead') GROUP BY currency",
+    );
+    let invoiced_revenue = sum_sql(
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(amount), 0) FROM invoices WHERE status != 'Cancelled' GROUP BY currency",
+    );
+    let collected_revenue = sum_sql(
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0) FROM payments GROUP BY currency",
+    );
+    let total_expenses = sum_sql(
+        "SELECT COALESCE(NULLIF(TRIM(currency), ''), 'INR'), COALESCE(SUM(amount), 0) FROM expenses GROUP BY currency",
+    );
+
+    let net_profit = collected_revenue - total_expenses;
+    let outstanding_payments = (contracted_revenue - collected_revenue).max(0.0);
+
     let mut rev_stmt = conn
         .prepare(
             "SELECT strftime('%Y-%m', paid_at) as m,
+                    COALESCE(NULLIF(TRIM(currency), ''), 'INR'),
                     COALESCE(SUM(CASE WHEN payment_type = 'Refund' THEN -amount ELSE amount END), 0)
-             FROM payments GROUP BY m ORDER BY m ASC LIMIT 12",
+             FROM payments GROUP BY m, currency ORDER BY m ASC",
         )
         .map_err(|e| e.to_string())?;
-    let monthly_revenue = rev_stmt
-        .query_map([], |r| {
-            Ok(MonthlyMetric {
-                month: r.get(0)?,
-                amount: r.get(1)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .filter_map(|r| r.ok())
+    let mut rev_map: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    let rev_rows = rev_stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?)))
+        .map_err(|e| e.to_string())?;
+    for row in rev_rows.filter_map(|r| r.ok()) {
+        let val = crate::services::fx_rates::convert_amount(row.2, &row.1, &currency, &rates);
+        *rev_map.entry(row.0).or_insert(0.0) += val;
+    }
+    let monthly_revenue: Vec<MonthlyMetric> = rev_map
+        .into_iter()
+        .rev()
+        .take(12)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|(month, amount)| MonthlyMetric { month, amount })
         .collect();
 
     let mut exp_stmt = conn
         .prepare(
-            "SELECT strftime('%Y-%m', incurred_at) as m, COALESCE(SUM(amount), 0)
-             FROM expenses GROUP BY m ORDER BY m ASC LIMIT 12",
+            "SELECT strftime('%Y-%m', incurred_at) as m,
+                    COALESCE(NULLIF(TRIM(currency), ''), 'INR'),
+                    COALESCE(SUM(amount), 0)
+             FROM expenses GROUP BY m, currency ORDER BY m ASC",
         )
         .map_err(|e| e.to_string())?;
-    let monthly_expenses = exp_stmt
-        .query_map([], |r| {
-            Ok(MonthlyMetric {
-                month: r.get(0)?,
-                amount: r.get(1)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .filter_map(|r| r.ok())
+    let mut exp_map: std::collections::BTreeMap<String, f64> = std::collections::BTreeMap::new();
+    let exp_rows = exp_stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?)))
+        .map_err(|e| e.to_string())?;
+    for row in exp_rows.filter_map(|r| r.ok()) {
+        let val = crate::services::fx_rates::convert_amount(row.2, &row.1, &currency, &rates);
+        *exp_map.entry(row.0).or_insert(0.0) += val;
+    }
+    let monthly_expenses: Vec<MonthlyMetric> = exp_map
+        .into_iter()
+        .rev()
+        .take(12)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .map(|(month, amount)| MonthlyMetric { month, amount })
         .collect();
 
     let mut cat_stmt = conn
         .prepare(
-            "SELECT sc.name, COALESCE(SUM(p.agreed_value), 0)
+            "SELECT sc.name, COALESCE(NULLIF(TRIM(p.currency), ''), 'INR'), COALESCE(SUM(p.agreed_value), 0)
              FROM service_categories sc
              JOIN project_categories pc ON pc.category_id = sc.id
              JOIN projects p ON p.id = pc.project_id
              WHERE p.status != 'Cancelled'
-             GROUP BY sc.id",
+             GROUP BY sc.id, p.currency",
         )
         .map_err(|e| e.to_string())?;
-    let revenue_by_category = cat_stmt
-        .query_map([], |r| {
-            Ok(CategoryRevenue {
-                category_name: r.get(0)?,
-                amount: r.get(1)?,
-            })
-        })
-        .map_err(|e| e.to_string())?
-        .filter_map(|r| r.ok())
+    let mut cat_map: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
+    let cat_rows = cat_stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?)))
+        .map_err(|e| e.to_string())?;
+    for row in cat_rows.filter_map(|r| r.ok()) {
+        let val = crate::services::fx_rates::convert_amount(row.2, &row.1, &currency, &rates);
+        *cat_map.entry(row.0).or_insert(0.0) += val;
+    }
+    let mut revenue_by_category: Vec<CategoryRevenue> = cat_map
+        .into_iter()
+        .map(|(category_name, amount)| CategoryRevenue { category_name, amount })
         .collect();
+    revenue_by_category.sort_by(|a, b| b.amount.partial_cmp(&a.amount).unwrap_or(std::cmp::Ordering::Equal));
 
-    let mut cli_stmt = conn
+    let mut cli_proj_stmt = conn
         .prepare(
-            "SELECT c.name,
-                    COALESCE(SUM(p.agreed_value), 0),
-                    COALESCE((SELECT SUM(CASE WHEN pay.payment_type = 'Refund' THEN -pay.amount ELSE pay.amount END)
-                              FROM payments pay WHERE pay.client_id = c.id), 0)
+            "SELECT c.name, COALESCE(NULLIF(TRIM(p.currency), ''), 'INR'), COALESCE(SUM(p.agreed_value), 0)
              FROM clients c
-             LEFT JOIN projects p ON p.client_id = c.id AND p.status != 'Cancelled'
-             GROUP BY c.id",
+             JOIN projects p ON p.client_id = c.id AND p.status != 'Cancelled'
+             GROUP BY c.id, p.currency",
         )
         .map_err(|e| e.to_string())?;
-    let revenue_by_client = cli_stmt
-        .query_map([], |r| {
-            Ok(ClientRevenue {
-                client_name: r.get(0)?,
-                agreed_value: r.get(1)?,
-                collected_amount: r.get(2)?,
-            })
+    let mut cli_map: std::collections::HashMap<String, (f64, f64)> = std::collections::HashMap::new();
+    let cli_proj_rows = cli_proj_stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?)))
+        .map_err(|e| e.to_string())?;
+    for row in cli_proj_rows.filter_map(|r| r.ok()) {
+        let val = crate::services::fx_rates::convert_amount(row.2, &row.1, &currency, &rates);
+        cli_map.entry(row.0).or_insert((0.0, 0.0)).0 += val;
+    }
+
+    let mut cli_pay_stmt = conn
+        .prepare(
+            "SELECT c.name, COALESCE(NULLIF(TRIM(pay.currency), ''), 'INR'),
+                    COALESCE(SUM(CASE WHEN pay.payment_type = 'Refund' THEN -pay.amount ELSE pay.amount END), 0)
+             FROM clients c
+             JOIN payments pay ON pay.client_id = c.id
+             GROUP BY c.id, pay.currency",
+        )
+        .map_err(|e| e.to_string())?;
+    let cli_pay_rows = cli_pay_stmt
+        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, f64>(2)?)))
+        .map_err(|e| e.to_string())?;
+    for row in cli_pay_rows.filter_map(|r| r.ok()) {
+        let val = crate::services::fx_rates::convert_amount(row.2, &row.1, &currency, &rates);
+        cli_map.entry(row.0).or_insert((0.0, 0.0)).1 += val;
+    }
+
+    let mut revenue_by_client: Vec<ClientRevenue> = cli_map
+        .into_iter()
+        .filter(|(_, (agreed, collected))| *agreed > 0.0 || *collected > 0.0)
+        .map(|(client_name, (agreed_value, collected_amount))| ClientRevenue {
+            client_name,
+            agreed_value,
+            collected_amount,
         })
-        .map_err(|e| e.to_string())?
-        .filter_map(|r| r.ok())
         .collect();
+    revenue_by_client.sort_by(|a, b| b.collected_amount.partial_cmp(&a.collected_amount).unwrap_or(std::cmp::Ordering::Equal));
 
     Ok(FinanceSummary {
         expected_revenue,

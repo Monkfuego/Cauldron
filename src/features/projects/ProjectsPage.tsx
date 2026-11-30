@@ -33,7 +33,7 @@ import {
 import { formatCurrency, formatDate } from "@/utils/format";
 
 export const ProjectsPage: React.FC = () => {
-  const { navigate, globalSearch, refreshCounter, triggerRefresh, addToast, openConfirm } =
+  const { navigate, globalSearch, refreshCounter, triggerRefresh, addToast, openConfirm, settings } =
     useAppStore();
 
   const [projects, setProjects] = useState<Project[]>([]);
@@ -112,6 +112,7 @@ export const ProjectsPage: React.FC = () => {
         status: "Discovery",
         deadline: deadline || null,
         agreed_value: Number(agreedValue) || 0,
+        currency: settings.default_currency || "INR",
         category_ids: selectedCats,
       });
       if (selectedPlaybooks.length > 0) {
@@ -377,7 +378,7 @@ export const ProjectsPage: React.FC = () => {
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[11px] font-medium text-[var(--text-muted)] mb-1">
-                Agreed Value (INR)
+                Agreed Value ({settings.default_currency || "INR"})
               </label>
               <Input
                 type="number"

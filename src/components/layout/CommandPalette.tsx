@@ -101,11 +101,11 @@ export const CommandPalette: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/55 backdrop-blur-sm p-4"
+      className="fixed inset-0 z-50 flex items-start justify-center pt-24 bg-black/60 backdrop-blur-xs p-4"
       onClick={() => setCommandPaletteOpen(false)}
     >
       <div
-        className="w-full max-w-xl glass-panel border border-[var(--border)] rounded-2xl shadow-2xl overflow-hidden"
+        className="w-full max-w-xl glass-panel border border-[var(--border)] rounded-[6px] shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center gap-2.5 px-4 py-3 border-b border-[var(--border)]">
