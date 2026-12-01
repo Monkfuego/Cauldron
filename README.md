@@ -1,7 +1,7 @@
 <div align="center">
 
 <!-- Animated Typing Hero Banner -->
-<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3200&pause=1000&color=A78BFA&center=true&vCenter=true&width=760&lines=Cauldron+%E2%80%94+Fernace+Lab+(Rexx+OS);Local-First+AI+Code+Studio+%26+Agency+OS;24+Integrated+Modules+%E2%80%A2+Windows+%26+macOS" alt="Cauldron — Fernace Lab" />
+<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3200&pause=1000&color=A78BFA&center=true&vCenter=true&width=760&lines=Cauldron+%E2%80%94+Fernace+Lab+(Rexx+OS);Local-First+AI+Code+Studio+%26+Agency+OS;24+Integrated+Modules+%E2%80%A2+Windows+%26+macOS" alt="Cauldron by Fernace Lab" />
 
 <p>
   <strong>A native, local-first desktop Engineering, AI Code Studio, DevOps, and Client Operations OS</strong><br/>
