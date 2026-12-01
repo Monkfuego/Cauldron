@@ -152,7 +152,7 @@ pub fn get_project_git_status(folder_path: String) -> Result<ProjectGitStatus, S
         return Err("Project folder does not exist on disk".to_string());
     }
 
-    let status_out = std::process::Command::new("git")
+    let status_out = crate::commands::hide_console(std::process::Command::new("git"))
         .args(["status", "--short", "--branch"])
         .current_dir(dir)
         .output();
@@ -180,7 +180,7 @@ pub fn get_project_git_status(folder_path: String) -> Result<ProjectGitStatus, S
     let branch_line = lines.next().unwrap_or("").trim_start_matches("## ").to_string();
     let dirty_files: Vec<String> = lines.map(|l| l.to_string()).collect();
 
-    let log_out = std::process::Command::new("git")
+    let log_out = crate::commands::hide_console(std::process::Command::new("git"))
         .args(["log", "-n", "10", "--pretty=format:%h|%an|%ad|%s", "--date=short"])
         .current_dir(dir)
         .output();
@@ -239,7 +239,7 @@ pub async fn get_project_git_graph(folder_path: String) -> GitGraphOverview {
         }
 
         let run_git = |args: &[&str]| -> Vec<String> {
-            match std::process::Command::new("git").args(args).current_dir(dir).output() {
+            match crate::commands::hide_console(std::process::Command::new("git")).args(args).current_dir(dir).output() {
                 Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
                     .lines()
                     .map(|l| l.to_string())
@@ -248,7 +248,7 @@ pub async fn get_project_git_graph(folder_path: String) -> GitGraphOverview {
             }
         };
 
-        let check = std::process::Command::new("git")
+        let check = crate::commands::hide_console(std::process::Command::new("git"))
             .args(["rev-parse", "--is-inside-work-tree"])
             .current_dir(dir)
             .output();
@@ -268,7 +268,7 @@ pub async fn get_project_git_graph(folder_path: String) -> GitGraphOverview {
         let remotes = run_git(&["remote", "-v"]);
         let stashes = run_git(&["stash", "list"]);
 
-        let pull_requests = match std::process::Command::new("gh")
+        let pull_requests = match crate::commands::hide_console(std::process::Command::new("gh"))
             .args(["pr", "list", "--limit", "10", "--json", "number,title,state,url,headRefName"])
             .current_dir(dir)
             .output()
@@ -342,7 +342,7 @@ pub async fn run_git_action(
         };
 
         let label = format!("{bin} {}", args.join(" "));
-        let out = std::process::Command::new(bin)
+        let out = crate::commands::hide_console(std::process::Command::new(bin))
             .args(&args)
             .current_dir(dir)
             .output()
@@ -502,7 +502,7 @@ pub fn run_cloud_readonly_command(
 
     let label = format!("{bin} {}", args.join(" "));
     #[cfg(target_os = "windows")]
-    let out = std::process::Command::new("cmd")
+    let out = crate::commands::hide_console(std::process::Command::new("cmd"))
         .arg("/C")
         .arg(bin)
         .args(&args)
@@ -526,44 +526,52 @@ pub fn run_readonly_sqlite_query(
 ) -> Result<SqlQueryResult, String> {
     let trimmed = sql.trim();
     let upper = trimmed.to_uppercase();
+    if trimmed.contains(';') {
+        return Err("Multiple SQL statements (';') are not permitted in read-only query mode.".to_string());
+    }
     if !(upper.starts_with("SELECT") || upper.starts_with("PRAGMA") || upper.starts_with("WITH")) {
         return Err("Only read-only SELECT, WITH, or PRAGMA queries are allowed.".to_string());
     }
-    for forbidden in ["INSERT ", "UPDATE ", "DELETE ", "DROP ", "ALTER ", "ATTACH ", "DETACH "] {
-        if upper.contains(forbidden) {
+    for forbidden in ["INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "ATTACH", "DETACH", "REPLACE", "CREATE", "VACUUM", "REINDEX"] {
+        if upper.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|tok| tok == forbidden) {
             return Err(format!("Forbidden SQL keyword detected: {forbidden}"));
         }
     }
 
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
-    let mut stmt = conn.prepare(trimmed).map_err(|e| format!("SQL error: {e}"))?;
-    let col_count = stmt.column_count();
-    let columns: Vec<String> = (0..col_count)
-        .map(|i| stmt.column_name(i).unwrap_or("col").to_string())
-        .collect();
+    let _ = conn.execute_batch("PRAGMA query_only = ON;");
+    let exec_res = (|| -> Result<SqlQueryResult, String> {
+        let mut stmt = conn.prepare(trimmed).map_err(|e| format!("SQL error: {e}"))?;
+        let col_count = stmt.column_count();
+        let columns: Vec<String> = (0..col_count)
+            .map(|i| stmt.column_name(i).unwrap_or("col").to_string())
+            .collect();
 
-    let rows = stmt
-        .query_map([], |row| {
-            let mut vals = Vec::with_capacity(col_count);
-            for i in 0..col_count {
-                let v = row.get_ref(i)?;
-                let s = match v {
-                    rusqlite::types::ValueRef::Null => "NULL".to_string(),
-                    rusqlite::types::ValueRef::Integer(n) => n.to_string(),
-                    rusqlite::types::ValueRef::Real(f) => f.to_string(),
-                    rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).to_string(),
-                    rusqlite::types::ValueRef::Blob(b) => format!("<{} bytes>", b.len()),
-                };
-                vals.push(s);
-            }
-            Ok(vals)
-        })
-        .map_err(|e| format!("Query execution failed: {e}"))?
-        .filter_map(|r| r.ok())
-        .take(250)
-        .collect();
+        let rows = stmt
+            .query_map([], |row| {
+                let mut vals = Vec::with_capacity(col_count);
+                for i in 0..col_count {
+                    let v = row.get_ref(i)?;
+                    let s = match v {
+                        rusqlite::types::ValueRef::Null => "NULL".to_string(),
+                        rusqlite::types::ValueRef::Integer(n) => n.to_string(),
+                        rusqlite::types::ValueRef::Real(f) => f.to_string(),
+                        rusqlite::types::ValueRef::Text(t) => String::from_utf8_lossy(t).to_string(),
+                        rusqlite::types::ValueRef::Blob(b) => format!("<{} bytes>", b.len()),
+                    };
+                    vals.push(s);
+                }
+                Ok(vals)
+            })
+            .map_err(|e| format!("Query execution failed: {e}"))?
+            .filter_map(|r| r.ok())
+            .take(250)
+            .collect();
 
-    Ok(SqlQueryResult { columns, rows })
+        Ok(SqlQueryResult { columns, rows })
+    })();
+    let _ = conn.execute_batch("PRAGMA query_only = OFF;");
+    exec_res
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -715,7 +723,7 @@ pub fn run_hosting_command(
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let fresh_path = crate::commands::ai_fs_commands::resolve_fresh_windows_path();
-        let mut c = std::process::Command::new("cmd");
+        let mut c = crate::commands::hide_console(std::process::Command::new("cmd"));
         c.arg("/C").arg(bin).args(&args);
         if !fresh_path.is_empty() {
             c.env("PATH", fresh_path);
@@ -1100,7 +1108,7 @@ pub fn run_infra_readonly_command(action: String, folder_path: String) -> Result
     #[cfg(target_os = "windows")]
     let mut cmd = {
         let fresh_path = crate::commands::ai_fs_commands::resolve_fresh_windows_path();
-        let mut c = std::process::Command::new("cmd");
+        let mut c = crate::commands::hide_console(std::process::Command::new("cmd"));
         c.arg("/C").arg(bin).args(&args);
         if !fresh_path.is_empty() {
             c.env("PATH", fresh_path);
@@ -1157,7 +1165,7 @@ pub async fn run_terraform_command(action: String, folder_path: String) -> Resul
         #[cfg(target_os = "windows")]
         let mut cmd = {
             let fresh_path = crate::commands::ai_fs_commands::resolve_fresh_windows_path();
-            let mut c = std::process::Command::new("cmd");
+            let mut c = crate::commands::hide_console(std::process::Command::new("cmd"));
             c.arg("/C").arg("terraform").args(&args);
             if !fresh_path.is_empty() {
                 c.env("PATH", fresh_path);

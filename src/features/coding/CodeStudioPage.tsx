@@ -72,7 +72,7 @@ interface ProjectWorkspaceMemory {
   draftPrompt?: string;
   selectedModelId?: string;
   agentMode?: "planning" | "fast";
-  shellType?: "powershell" | "cmd" | "gitbash";
+  shellType?: "powershell" | "cmd" | "gitbash" | "zsh";
   runCmd?: string;
 }
 
@@ -193,7 +193,8 @@ export const CodeStudioPage: React.FC = () => {
   };
 
   // VS Code / Antigravity-style interactive terminal state
-  const [shellType, setShellType] = useState<"powershell" | "cmd" | "gitbash">("powershell");
+  const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const [shellType, setShellType] = useState<"powershell" | "cmd" | "gitbash" | "zsh">(isMac ? "zsh" : "powershell");
   const [runCmd, setRunCmd] = useState("");
   const [runningCmd, setRunningCmd] = useState(false);
   const [termCwd, setTermCwd] = useState("");
@@ -553,12 +554,21 @@ Return ONLY valid JSON matching:
         ? `\nLast terminal command: ${lastTerm.cmd} (${lastTerm.ok ? "OK" : "FAILED"})\n${lastTerm.text.slice(0, 1500)}`
         : "";
 
+      const isSensitiveFile = /(^|\/)(\.env(\..+)?|credentials\.json|secrets?\.(json|ya?ml|toml)|id_rsa.*)$|\.(pem|key|pfx|p12)$/i.test(
+        activeFilePath,
+      );
+      const safeActiveContent = !activeFilePath
+        ? "(none)"
+        : isSensitiveFile
+          ? "[REDACTED: sensitive secret/key file contents are not sent to external AI providers]"
+          : editorContent.slice(0, 4500);
+
       const userPrompt = `Project: ${selectedProject.name}
 Existing files:
 ${treeSample || "(empty workspace)"}
 ${manifestContents ? `\nProject manifests:\n${manifestContents}\n` : ""}
 Open file (${activeFilePath || "none"}):
-${activeFilePath ? editorContent.slice(0, 4500) : "(none)"}${termContext}
+${safeActiveContent}${termContext}
 ${recentHistory ? `\nRecent conversation:\n${recentHistory}\n` : ""}
 Request:
 ${trimmed}`;
@@ -697,6 +707,7 @@ ${trimmed}`;
     const leaf = cwd.split(/[/\\]+/).filter(Boolean).pop() || cwd || "workspace";
     if (shellType === "powershell") return `PS ${cwd || leaf}>`;
     if (shellType === "cmd") return `${cwd || leaf}>`;
+    if (shellType === "zsh") return `${leaf} %`;
     return `${leaf} $`;
   };
 
@@ -766,11 +777,11 @@ ${trimmed}`;
   const handleAutoSetupEnv = () => {
     const hasPy = files.some((f) => f.relative_path.endsWith("requirements.txt"));
     const hasNode = files.some((f) => f.relative_path.endsWith("package.json"));
-    const cmd = hasPy
-      ? "python -m venv .venv; .venv\\Scripts\\pip install -r requirements.txt"
-      : hasNode
-        ? "npm install"
-        : "";
+    const pyCmd =
+      isMac || shellType === "zsh" || shellType === "gitbash"
+        ? "python3 -m venv .venv && .venv/bin/pip install -r requirements.txt"
+        : "python -m venv .venv; .venv\\Scripts\\pip install -r requirements.txt";
+    const cmd = hasPy ? pyCmd : hasNode ? "npm install" : "";
     if (!cmd) {
       addToast({ type: "info", title: "No requirements.txt or package.json found" });
       return;
@@ -1447,7 +1458,7 @@ ${trimmed}`;
                         TERMINAL
                       </span>
                       <span className="text-[10px] font-mono text-[var(--text-muted)] truncate hidden sm:inline">
-                        {shellType === "powershell" ? "pwsh" : shellType === "cmd" ? "cmd" : "bash"} — {activeTermCwd}
+                        {shellType === "powershell" ? "pwsh" : shellType === "cmd" ? "cmd" : shellType === "zsh" ? "zsh" : "bash"} — {activeTermCwd}
                       </span>
                     </div>
                     <div className="flex items-center gap-1.5 shrink-0">
@@ -1455,7 +1466,7 @@ ${trimmed}`;
                         className="w-26 h-6 text-[10px]"
                         value={shellType}
                         onChange={(e) => {
-                          const nextShell = e.target.value as "powershell" | "cmd" | "gitbash";
+                          const nextShell = e.target.value as "powershell" | "cmd" | "gitbash" | "zsh";
                           setShellType(nextShell);
                           if (selectedProjectId) persistProjectPatch(selectedProjectId, { shellType: nextShell });
                           setTimeout(() => termInputRef.current?.focus(), 20);
@@ -1463,7 +1474,8 @@ ${trimmed}`;
                       >
                         <option value="powershell">PowerShell</option>
                         <option value="cmd">CMD</option>
-                        <option value="gitbash">Git Bash</option>
+                        <option value="gitbash">Git Bash / Bash</option>
+                        <option value="zsh">Zsh (macOS)</option>
                       </Select>
                       <button
                         type="button"
@@ -1532,7 +1544,9 @@ ${trimmed}`;
                         ? "Windows PowerShell (Rexx Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"
                         : shellType === "cmd"
                           ? "Command Prompt (Rexx Integrated) · .venv & node_modules/.bin auto-activated"
-                          : "Git Bash (Rexx Integrated) · .venv & node_modules/.bin auto-activated"}
+                          : shellType === "zsh"
+                            ? "macOS Zsh (Rexx Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"
+                            : "Bash (Rexx Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"}
                     </div>
 
                     {terminalEntries.map((entry) => (

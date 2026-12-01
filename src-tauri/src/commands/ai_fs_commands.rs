@@ -410,8 +410,8 @@ pub fn open_in_editor(folder_path: String, editor: String) -> Result<(), String>
     // 2. Fallback to CLI shim on PATH (agy.cmd / code.cmd on Windows)
     #[cfg(target_os = "windows")]
     {
-        std::process::Command::new("cmd")
-            .args(["/C", cli_cmd, &clean_path])
+        let mut c = crate::commands::hide_console(std::process::Command::new("cmd"));
+        c.args(["/C", cli_cmd, &clean_path])
             .spawn()
             .map_err(|e| format!("Failed to launch '{cli_cmd}': {e}. Make sure {editor} is installed and on PATH."))?;
         Ok(())
@@ -448,6 +448,10 @@ pub struct HttpToolkitResponse {
 
 #[tauri::command]
 pub async fn execute_http_request(req: HttpToolkitRequest) -> Result<HttpToolkitResponse, String> {
+    let url = req.url.trim();
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err("Only http:// and https:// URLs are supported.".to_string());
+    }
     let method = req
         .method
         .trim()
@@ -460,7 +464,7 @@ pub async fn execute_http_request(req: HttpToolkitRequest) -> Result<HttpToolkit
         .build()
         .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
 
-    let mut builder = client.request(method, req.url.trim());
+    let mut builder = client.request(method, url);
     for (k, v) in &req.headers {
         if !k.trim().is_empty() {
             builder = builder.header(k.trim(), v.as_str());
@@ -497,6 +501,10 @@ pub async fn execute_http_request(req: HttpToolkitRequest) -> Result<HttpToolkit
         .bytes()
         .await
         .map_err(|e| format!("Failed to read response body: {e}"))?;
+    const MAX_HTTP_BODY_BYTES: usize = 10 * 1024 * 1024;
+    if bytes.len() > MAX_HTTP_BODY_BYTES {
+        return Err(format!("Response body exceeds 10 MB safety limit ({} bytes)", bytes.len()));
+    }
     let duration_ms = started.elapsed().as_millis();
     let size_bytes = bytes.len();
     let body = String::from_utf8_lossy(&bytes).to_string();
@@ -541,7 +549,7 @@ pub async fn run_project_test_command(
         let started = std::time::Instant::now();
         #[cfg(target_os = "windows")]
         let output = {
-            let mut cmd = std::process::Command::new("cmd");
+            let mut cmd = crate::commands::hide_console(std::process::Command::new("cmd"));
             cmd.arg("/C").arg(&runner).args(&args).current_dir(dir);
             cmd.output()
         };
@@ -704,7 +712,7 @@ pub async fn install_cli_tool(tool: String) -> Result<TerminalExecResult, String
         #[cfg(target_os = "windows")]
         let out = {
             let fresh_path = resolve_fresh_windows_path();
-            let mut c = std::process::Command::new("cmd");
+            let mut c = crate::commands::hide_console(std::process::Command::new("cmd"));
             c.arg("/C").arg(bin).args(&args);
             if !fresh_path.is_empty() {
                 c.env("PATH", fresh_path);
@@ -730,7 +738,7 @@ pub async fn install_cli_tool(tool: String) -> Result<TerminalExecResult, String
 
 #[cfg(target_os = "windows")]
 pub(crate) fn resolve_fresh_windows_path() -> String {
-    let ps = std::process::Command::new("powershell")
+    let ps = crate::commands::hide_console(std::process::Command::new("powershell"))
         .args([
             "-NoProfile",
             "-Command",
@@ -828,17 +836,27 @@ pub async fn run_user_terminal_command(
 
         let mut proc_cmd = match shell.as_str() {
             "powershell" => {
-                let mut c = std::process::Command::new("powershell");
+                let ps_bin = if cfg!(target_os = "windows") { "powershell" } else { "pwsh" };
+                let mut c = crate::commands::hide_console(std::process::Command::new(ps_bin));
                 c.args(["-NoProfile", "-Command", &command]);
                 c
             }
             "cmd" => {
-                let mut c = std::process::Command::new("cmd");
+                let mut c = crate::commands::hide_console(std::process::Command::new("cmd"));
                 c.args(["/C", &command]);
                 c
             }
-            "gitbash" => {
-                let mut c = std::process::Command::new(resolve_git_bash_path());
+            "gitbash" | "bash" => {
+                #[cfg(target_os = "windows")]
+                let bash_bin = resolve_git_bash_path();
+                #[cfg(not(target_os = "windows"))]
+                let bash_bin = "/bin/bash".to_string();
+                let mut c = crate::commands::hide_console(std::process::Command::new(bash_bin));
+                c.args(["-lc", &command]);
+                c
+            }
+            "zsh" => {
+                let mut c = crate::commands::hide_console(std::process::Command::new("/bin/zsh"));
                 c.args(["-lc", &command]);
                 c
             }
@@ -907,10 +925,22 @@ pub fn launch_external_terminal(shell: String, cwd: String) -> Result<(), String
         Ok(())
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = shell;
+        std::process::Command::new("open")
+            .arg("-a")
+            .arg("Terminal")
+            .arg(&work_dir)
+            .spawn()
+            .map_err(|e| format!("Failed to open macOS Terminal: {e}"))?;
+        Ok(())
+    }
+
+    #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
     {
         let _ = (shell, work_dir);
-        Err("External terminal launcher is currently configured for Windows".to_string())
+        Err("External terminal launcher is currently configured for Windows and macOS".to_string())
     }
 }
 
@@ -953,7 +983,7 @@ pub async fn check_cloud_cli_status() -> std::collections::HashMap<String, CliTo
                     s.spawn(move || {
                         #[cfg(target_os = "windows")]
                         let output = {
-                            let mut c = std::process::Command::new("cmd");
+                            let mut c = crate::commands::hide_console(std::process::Command::new("cmd"));
                             c.arg("/C").arg(bin).args(arg.split_whitespace());
                             if !path_ref.is_empty() {
                                 c.env("PATH", path_ref);

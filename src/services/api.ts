@@ -517,7 +517,7 @@ export const api = {
       stderr: string;
       duration_ms: number;
     }>("install_cli_tool", { tool }),
-  runUserTerminalCommand: (shell: "powershell" | "cmd" | "gitbash", cwd: string, command: string) =>
+  runUserTerminalCommand: (shell: "powershell" | "cmd" | "gitbash" | "zsh", cwd: string, command: string) =>
     invoke<{
       command_label: string;
       exit_code: number;
@@ -526,7 +526,7 @@ export const api = {
       stderr: string;
       duration_ms: number;
     }>("run_user_terminal_command", { shell, cwd, command }),
-  launchExternalTerminal: (shell: "powershell" | "cmd" | "gitbash", cwd: string) =>
+  launchExternalTerminal: (shell: "powershell" | "cmd" | "gitbash" | "zsh", cwd: string) =>
     invoke<void>("launch_external_terminal", { shell, cwd }),
   listWorkflowBoards: () =>
     invoke<
