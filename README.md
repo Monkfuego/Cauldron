@@ -1,15 +1,20 @@
 <div align="center">
 
 <!-- Animated Typing Hero Banner -->
-<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3200&pause=1000&color=A78BFA&center=true&vCenter=true&width=760&lines=Cauldron+%E2%80%94+Fernace+Lab+(Rexx+OS);Local-First+AI+Code+Studio+%26+Agency+OS;24+Integrated+Modules+%E2%80%A2+Windows+%26+macOS" alt="Cauldron — Fernace Lab" />
+<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3200&pause=1000&color=A78BFA&center=true&vCenter=true&width=760&lines=Cauldron+%E2%80%94+Fernace+Lab;Built+by+Monkfuego+%E2%80%A2+AI+Code+Studio+%26+Agency+OS;24+Integrated+Modules+%E2%80%A2+Windows+%26+macOS" alt="Cauldron — Fernace Lab by Monkfuego" />
 
 <p>
-  <strong>A native, local-first desktop Engineering, AI Code Studio, DevOps, and Client Operations OS</strong><br/>
+  <a href="https://github.com/Monkfuego">
+    <img src="https://github.com/Monkfuego.png" width="64" height="64" alt="Monkfuego" style="border-radius: 50%;" />
+  </a><br/>
+  <strong>Cauldron — Fernace Lab</strong> • Author &amp; Developer: <a href="https://github.com/Monkfuego"><strong>Monkfuego</strong></a><br/>
+  <em>A native, local-first desktop Engineering, AI Code Studio, DevOps, and Client Operations OS</em><br/>
   Built with <strong>Tauri v2</strong>, <strong>Rust</strong>, <strong>React 19</strong>, <strong>TypeScript</strong>, and <strong>SQLite</strong>.
 </p>
 
 <!-- Colorful Tech & Platform Badges -->
 <p>
+  <a href="https://github.com/Monkfuego"><img src="https://img.shields.io/badge/Author-Monkfuego-7C3AED?style=for-the-badge&logo=github&logoColor=white" alt="Author Monkfuego" /></a>
   <img src="https://img.shields.io/badge/Tauri-v2-24C8DB?style=for-the-badge&logo=tauri&logoColor=white" alt="Tauri v2" />
   <img src="https://img.shields.io/badge/Rust-Native_Backend-EA580C?style=for-the-badge&logo=rust&logoColor=white" alt="Rust" />
   <img src="https://img.shields.io/badge/React-19-38BDF8?style=for-the-badge&logo=react&logoColor=0B0B0F" alt="React 19" />
@@ -175,3 +180,12 @@ cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
 </details>
+
+---
+
+<div align="center">
+  <a href="https://github.com/Monkfuego">
+    <img src="https://github.com/Monkfuego.png" width="36" height="36" alt="Monkfuego" style="border-radius: 50%;" />
+  </a><br/>
+  <sub>Designed &amp; Engineered by <a href="https://github.com/Monkfuego"><strong>Monkfuego</strong></a></sub>
+</div>

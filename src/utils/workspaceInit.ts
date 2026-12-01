@@ -53,7 +53,7 @@ export function buildProjectInitializations(opts: {
         `- **Agreed Value**: ${project.currency} ${project.agreed_value}`,
         "",
         "## Overview",
-        project.description || "Initialized via Rexx OS.",
+        project.description || "Initialized via Cauldron (by Monkfuego).",
         "",
         "## Workspace Structure",
         ...folders.filter((f) => !f.startsWith(".")).map((f) => `- \`${f}/\``),

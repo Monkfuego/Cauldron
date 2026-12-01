@@ -182,11 +182,6 @@ export const DashboardPage: React.FC = () => {
       <section className="border-b border-[var(--border)] editorial-grid">
         <div className="max-w-7xl mx-auto px-6 py-7 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
           <div className="lg:col-span-7 space-y-4">
-            <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-[4px] bg-[#8B5CF6]/15 border border-[#8B5CF6]/30 text-[11px] font-mono uppercase tracking-wider text-[#C4B5FD]">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#2DD4BF]" />
-              Cauldron Workspace · Local SQLite
-            </div>
-
             <div className="space-y-1">
               <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-[var(--text)] leading-tight">
                 Engineering &amp; Client Operations

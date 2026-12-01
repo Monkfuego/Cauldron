@@ -26,7 +26,7 @@ export function buildStarterDocuments(ctx: StarterDocContext): StarterFileInput[
 
 **Client:** ${ctx.clientName || "TBD"}  
 **Categories:** ${ctx.categories.join(", ") || "General"}  
-**Initialized:** ${today} (via Rexx OS)
+**Initialized:** ${today} (via Cauldron · by Monkfuego)
 
 ## Overview
 ${ctx.description}

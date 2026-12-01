@@ -1541,12 +1541,12 @@ ${trimmed}`;
                   >
                     <div className="text-[11px] text-[var(--text-muted)] mb-1.5">
                       {shellType === "powershell"
-                        ? "Windows PowerShell (Rexx Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"
+                        ? "Windows PowerShell (Cauldron Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"
                         : shellType === "cmd"
-                          ? "Command Prompt (Rexx Integrated) · .venv & node_modules/.bin auto-activated"
+                          ? "Command Prompt (Cauldron Integrated) · .venv & node_modules/.bin auto-activated"
                           : shellType === "zsh"
-                            ? "macOS Zsh (Rexx Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"
-                            : "Bash (Rexx Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"}
+                            ? "macOS Zsh (Cauldron Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"
+                            : "Bash (Cauldron Integrated) · .venv & node_modules/.bin auto-activated · Ctrl+L clear · Tab autocomplete"}
                     </div>
 
                     {terminalEntries.map((entry) => (

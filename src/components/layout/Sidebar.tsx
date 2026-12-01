@@ -102,13 +102,10 @@ export const Sidebar: React.FC = () => {
       >
         {!sidebarCollapsed && (
           <div className="flex items-center gap-2.5 min-w-0">
-            <BrandLogo className="w-7 h-7 shrink-0" />
+            <BrandLogo className="w-8 h-8 shrink-0" />
             <div className="truncate">
-              <div className="text-[13px] font-semibold tracking-tight text-[var(--text)] leading-tight">
+              <div className="text-[15px] font-bold tracking-tight text-[var(--text)] leading-tight">
                 Cauldron
-              </div>
-              <div className="text-[10px] text-teal-400 font-medium leading-none tracking-wide">
-                Fernace Lab
               </div>
             </div>
           </div>
@@ -169,9 +166,22 @@ export const Sidebar: React.FC = () => {
       </nav>
 
       {!sidebarCollapsed && (
-        <div className="px-3 py-2 border-t border-[var(--border)] flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-          <span>Local-first · SQLite</span>
-          <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface-elevated)] border border-[var(--border)] font-mono text-[9px]">
+        <div className="px-3 py-2 border-t border-[var(--border)] flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)]">
+          <a
+            href="https://github.com/Monkfuego"
+            target="_blank"
+            rel="noreferrer"
+            title="Developer: Monkfuego (GitHub)"
+            className="flex items-center gap-1.5 min-w-0 hover:text-[var(--text)] transition-colors"
+          >
+            <img
+              src="https://github.com/Monkfuego.png"
+              alt="Monkfuego"
+              className="w-4 h-4 rounded-full border border-[var(--border)] shrink-0 object-cover"
+            />
+            <span className="truncate font-medium">by Monkfuego</span>
+          </a>
+          <kbd className="px-1.5 py-0.5 rounded bg-[var(--surface-elevated)] border border-[var(--border)] font-mono text-[9px] shrink-0">
             Ctrl+K
           </kbd>
         </div>

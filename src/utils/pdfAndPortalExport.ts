@@ -67,7 +67,7 @@ export function printQuotationOrInvoicePdf(opts: {
   const html = `
     <div class="header">
       <div>
-        <div class="brand">Rexx OS — Freelance Studio</div>
+        <div class="brand">Cauldron — Monkfuego Studio</div>
         <div class="muted">${kind} #${escapeHtml(number)}</div>
       </div>
       <div style="text-align:right">
