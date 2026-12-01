@@ -225,6 +225,8 @@ pub fn open_standalone_preview_window(
     title: String,
     target: String,
     is_url: bool,
+    width: Option<f64>,
+    height: Option<f64>,
 ) -> Result<(), String> {
     let parsed_url = if is_url {
         let trimmed = target.trim();
@@ -265,10 +267,12 @@ pub fn open_standalone_preview_window(
     } else {
         title.trim().to_string()
     };
+    let win_w = width.unwrap_or(1280.0).clamp(360.0, 1920.0);
+    let win_h = height.unwrap_or(840.0).clamp(520.0, 1280.0);
 
     tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(parsed_url))
         .title(&clean_title)
-        .inner_size(1280.0, 840.0)
+        .inner_size(win_w, win_h)
         .resizable(true)
         .build()
         .map_err(|e| format!("Failed opening preview window: {e}"))?;
@@ -1045,20 +1049,69 @@ pub async fn run_user_terminal_command(
             }
             _ => return Err(format!("Unsupported shell '{shell}'")),
         };
-        proc_cmd.current_dir(&work_dir).env("PATH", &combined_path);
+        proc_cmd
+            .current_dir(&work_dir)
+            .env("PATH", &combined_path)
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
         if let Some(venv) = virtual_env_dir {
             proc_cmd.env("VIRTUAL_ENV", venv);
         }
-        let out = proc_cmd
-            .output()
+        let mut child = proc_cmd
+            .spawn()
             .map_err(|e| format!("Failed to execute {shell}: {e}"))?;
+
+        let stdout_pipe = child.stdout.take();
+        let stderr_pipe = child.stderr.take();
+        let stdout_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut s) = stdout_pipe {
+                let _ = std::io::Read::read_to_end(&mut s, &mut buf);
+            }
+            buf
+        });
+        let stderr_handle = std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut s) = stderr_pipe {
+                let _ = std::io::Read::read_to_end(&mut s, &mut buf);
+            }
+            buf
+        });
+
+        let timeout = std::time::Duration::from_secs(90);
+        let mut timed_out = false;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(st)) => break Some(st),
+                Ok(None) => {
+                    if started.elapsed() >= timeout {
+                        timed_out = true;
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(80));
+                }
+                Err(e) => return Err(format!("Failed while waiting for {shell}: {e}")),
+            }
+        };
+
+        let stdout_bytes = stdout_handle.join().unwrap_or_default();
+        let stderr_bytes = stderr_handle.join().unwrap_or_default();
+        let mut stderr_str = String::from_utf8_lossy(&stderr_bytes).to_string();
+        if timed_out {
+            if !stderr_str.is_empty() && !stderr_str.ends_with('\n') {
+                stderr_str.push('\n');
+            }
+            stderr_str.push_str("[Timed out after 90s: stopped process. Use a background server or Dev Server mode for long-running servers.]");
+        }
 
         Ok(TerminalExecResult {
             command_label: command,
-            exit_code: out.status.code().unwrap_or(-1),
-            success: out.status.success(),
-            stdout: String::from_utf8_lossy(&out.stdout).to_string(),
-            stderr: String::from_utf8_lossy(&out.stderr).to_string(),
+            exit_code: status.and_then(|s| s.code()).unwrap_or(-1),
+            success: !timed_out && status.map(|s| s.success()).unwrap_or(false),
+            stdout: String::from_utf8_lossy(&stdout_bytes).to_string(),
+            stderr: stderr_str,
             duration_ms: started.elapsed().as_millis(),
         })
     })
@@ -1238,6 +1291,120 @@ pub struct WebSearchSnippet {
     pub snippet: String,
 }
 
+fn decode_percent_str(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex, 16) {
+                    out.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        } else if bytes[i] == b'+' {
+            out.push(b' ');
+            i += 1;
+            continue;
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
+fn strip_tags_and_entities(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut in_tag = false;
+    for ch in raw.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if !in_tag => out.push(ch),
+            _ => {}
+        }
+    }
+    out.replace("&amp;", "&")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&nbsp;", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn extract_tag_between<'a>(haystack: &'a str, open: &str, close: &str) -> Option<&'a str> {
+    let start = haystack.find(open)? + open.len();
+    let rest = &haystack[start..];
+    let end = rest.find(close)?;
+    Some(&rest[..end])
+}
+
+fn parse_duckduckgo_html(html: &str) -> Vec<WebSearchSnippet> {
+    let mut results = Vec::new();
+    for chunk in html.split("class=\"result__a\"").skip(1) {
+        let href_raw = extract_tag_between(chunk, "href=\"", "\"").unwrap_or("");
+        let resolved_url = if let Some(idx) = href_raw.find("uddg=") {
+            let after = &href_raw[idx + 5..];
+            let end = after.find('&').unwrap_or(after.len());
+            decode_percent_str(&after[..end])
+        } else if href_raw.starts_with("//") {
+            format!("https:{href_raw}")
+        } else {
+            href_raw.to_string()
+        };
+
+        let title_raw = extract_tag_between(chunk, ">", "</a>").unwrap_or("");
+        let title = strip_tags_and_entities(title_raw);
+
+        let snippet_raw = chunk
+            .split("class=\"result__snippet\"")
+            .nth(1)
+            .and_then(|s| extract_tag_between(s, ">", "</"))
+            .unwrap_or("");
+        let snippet = strip_tags_and_entities(snippet_raw);
+
+        if !title.is_empty() && (resolved_url.starts_with("http://") || resolved_url.starts_with("https://")) {
+            results.push(WebSearchSnippet {
+                title,
+                url: resolved_url,
+                snippet,
+            });
+        }
+        if results.len() >= 8 {
+            break;
+        }
+    }
+    results
+}
+
+fn parse_bing_rss_xml(xml: &str) -> Vec<WebSearchSnippet> {
+    let mut results = Vec::new();
+    for item in xml.split("<item>").skip(1) {
+        let title = strip_tags_and_entities(extract_tag_between(item, "<title>", "</title>").unwrap_or(""));
+        let link = extract_tag_between(item, "<link>", "</link>").unwrap_or("").trim().to_string();
+        let desc = strip_tags_and_entities(
+            extract_tag_between(item, "<description>", "</description>").unwrap_or(""),
+        );
+        if !title.is_empty() && (link.starts_with("http://") || link.starts_with("https://")) {
+            results.push(WebSearchSnippet {
+                title,
+                url: link,
+                snippet: desc,
+            });
+        }
+        if results.len() >= 8 {
+            break;
+        }
+    }
+    results
+}
+
 #[tauri::command]
 pub async fn web_search_live(query: String) -> Result<Vec<WebSearchSnippet>, String> {
     let q = query.trim();
@@ -1246,50 +1413,122 @@ pub async fn web_search_live(query: String) -> Result<Vec<WebSearchSnippet>, Str
     }
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(10))
-        .user_agent("Cauldron-BlueWizard/1.0")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
         .build()
         .map_err(|e| format!("HTTP client error: {e}"))?;
 
     let mut results: Vec<WebSearchSnippet> = Vec::new();
 
-    // 1. DuckDuckGo Instant Answer API
+    // 1. Live Web Search via DuckDuckGo HTML (real-time web pages, scores, news, docs)
     if let Ok(resp) = client
-        .get("https://api.duckduckgo.com/")
-        .query(&[("q", q), ("format", "json"), ("no_html", "1"), ("skip_disambig", "1")])
+        .get("https://html.duckduckgo.com/html/")
+        .query(&[("q", q)])
+        .header("Accept", "text/html,application/xhtml+xml")
         .send()
         .await
     {
-        if let Ok(json) = resp.json::<serde_json::Value>().await {
-            if let Some(abs) = json["AbstractText"].as_str().filter(|s| !s.is_empty()) {
-                results.push(WebSearchSnippet {
-                    title: json["Heading"].as_str().unwrap_or(q).to_string(),
-                    url: json["AbstractURL"].as_str().unwrap_or("").to_string(),
-                    snippet: abs.to_string(),
-                });
-            }
-            if let Some(topics) = json["RelatedTopics"].as_array() {
-                for t in topics.iter().take(5) {
-                    if let (Some(txt), Some(u)) = (t["Text"].as_str(), t["FirstURL"].as_str()) {
-                        results.push(WebSearchSnippet {
-                            title: txt.split(" - ").next().unwrap_or("Result").to_string(),
-                            url: u.to_string(),
-                            snippet: txt.to_string(),
-                        });
+        if resp.status().is_success() {
+            if let Ok(html) = resp.text().await {
+                for item in parse_duckduckgo_html(&html) {
+                    if !results.iter().any(|r| r.url == item.url) {
+                        results.push(item);
                     }
                 }
             }
         }
     }
 
-    // 2. Wikipedia live search fallback for fresh factual/tech queries
+    // 2. Live Web/News Search via Bing RSS feed (free, no API key required)
+    if results.len() < 4 {
+        if let Ok(resp) = client
+            .get("https://www.bing.com/search")
+            .query(&[("q", q), ("format", "rss")])
+            .header("Accept", "application/rss+xml, application/xml, text/xml")
+            .send()
+            .await
+        {
+            if resp.status().is_success() {
+                if let Ok(xml) = resp.text().await {
+                    for item in parse_bing_rss_xml(&xml) {
+                        if !results.iter().any(|r| r.url == item.url) {
+                            results.push(item);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. Open-Source SearXNG public JSON fallback
     if results.len() < 3 {
+        for searx_url in ["https://searx.be/search", "https://search.inetol.net/search"] {
+            if let Ok(resp) = client
+                .get(searx_url)
+                .query(&[("q", q), ("format", "json")])
+                .header("Accept", "application/json")
+                .send()
+                .await
+            {
+                if resp.status().is_success() {
+                    if let Ok(json) = resp.json::<serde_json::Value>().await {
+                        if let Some(arr) = json["results"].as_array() {
+                            for item in arr.iter().take(6) {
+                                let title = item["title"].as_str().unwrap_or("").trim().to_string();
+                                let url = item["url"].as_str().unwrap_or("").trim().to_string();
+                                let snippet = item["content"].as_str().unwrap_or("").trim().to_string();
+                                if !title.is_empty() && !url.is_empty() && !results.iter().any(|r| r.url == url) {
+                                    results.push(WebSearchSnippet { title, url, snippet });
+                                }
+                            }
+                            if !results.is_empty() {
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 4. DuckDuckGo Instant Answer + Wikipedia supplementary fallback
+    if results.len() < 2 {
+        if let Ok(resp) = client
+            .get("https://api.duckduckgo.com/")
+            .query(&[("q", q), ("format", "json"), ("no_html", "1"), ("skip_disambig", "1")])
+            .send()
+            .await
+        {
+            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if let Some(abs) = json["AbstractText"].as_str().filter(|s| !s.is_empty()) {
+                    results.push(WebSearchSnippet {
+                        title: json["Heading"].as_str().unwrap_or(q).to_string(),
+                        url: json["AbstractURL"].as_str().unwrap_or("").to_string(),
+                        snippet: abs.to_string(),
+                    });
+                }
+                if let Some(topics) = json["RelatedTopics"].as_array() {
+                    for t in topics.iter().take(4) {
+                        if let (Some(txt), Some(u)) = (t["Text"].as_str(), t["FirstURL"].as_str()) {
+                            results.push(WebSearchSnippet {
+                                title: txt.split(" - ").next().unwrap_or("Result").to_string(),
+                                url: u.to_string(),
+                                snippet: txt.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if results.len() < 2 {
         if let Ok(resp) = client
             .get("https://en.wikipedia.org/w/api.php")
             .query(&[
                 ("action", "query"),
                 ("list", "search"),
                 ("srsearch", q),
-                ("srlimit", "4"),
+                ("srlimit", "3"),
                 ("format", "json"),
             ])
             .send()
@@ -1300,9 +1539,7 @@ pub async fn web_search_live(query: String) -> Result<Vec<WebSearchSnippet>, Str
                     for item in arr {
                         let title = item["title"].as_str().unwrap_or("").to_string();
                         let raw_snip = item["snippet"].as_str().unwrap_or("");
-                        let clean_snip = raw_snip
-                            .replace("<span class=\"searchmatch\">", "")
-                            .replace("</span>", "");
+                        let clean_snip = strip_tags_and_entities(raw_snip);
                         if !title.is_empty() {
                             results.push(WebSearchSnippet {
                                 title: title.clone(),
@@ -1619,4 +1856,46 @@ pub async fn run_agent_sandbox(
         stderr: stderr.chars().take(3000).collect(),
         sandbox_dir: sandbox_dir.to_string_lossy().to_string(),
     })
+}
+
+#[tauri::command]
+pub async fn check_openclaw_status() -> crate::services::openclaw::OpenClawStatus {
+    crate::services::openclaw::check_openclaw_status().await
+}
+
+#[tauri::command]
+pub async fn install_openclaw_cli() -> Result<crate::services::openclaw::OpenClawCliResult, String> {
+    crate::services::openclaw::install_openclaw_cli().await
+}
+
+#[tauri::command]
+pub async fn onboard_openclaw_openrouter(
+    api_key: Option<String>,
+    model: Option<String>,
+) -> Result<crate::services::openclaw::OpenClawCliResult, String> {
+    crate::services::openclaw::onboard_openclaw_openrouter(api_key, model).await
+}
+
+#[tauri::command]
+pub async fn control_openclaw_gateway(
+    action: String,
+) -> Result<crate::services::openclaw::OpenClawCliResult, String> {
+    crate::services::openclaw::control_openclaw_gateway(&action).await
+}
+
+#[tauri::command]
+pub async fn run_openclaw_cli(
+    args: String,
+    working_dir: Option<String>,
+) -> Result<crate::services::openclaw::OpenClawCliResult, String> {
+    crate::services::openclaw::run_openclaw_cli(&args, working_dir).await
+}
+
+#[tauri::command]
+pub async fn run_openclaw_agent(
+    message: String,
+    profile: Option<String>,
+    working_dir: Option<String>,
+) -> Result<crate::services::openclaw::OpenClawCliResult, String> {
+    crate::services::openclaw::run_openclaw_agent(&message, profile, working_dir).await
 }

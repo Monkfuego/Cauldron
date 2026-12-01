@@ -80,10 +80,10 @@ export const Badge: React.FC<BadgeProps> = ({
 }) => {
   const styles = {
     default: "bg-[var(--surface-elevated)] text-[var(--text)] border-[var(--border)]",
-    success: "bg-emerald-500/10 text-emerald-500 border-emerald-500/20",
-    warning: "bg-amber-500/10 text-amber-500 border-amber-500/20",
-    danger: "bg-red-500/10 text-red-500 border-red-500/20",
-    info: "bg-[#8B5CF6]/12 text-[#A78BFA] border-[#8B5CF6]/25",
+    success: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25",
+    warning: "bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25",
+    danger: "bg-red-500/12 text-red-700 dark:text-red-400 border-red-500/25",
+    info: "bg-[#8B5CF6]/12 text-violet-700 dark:text-[#A78BFA] border-[#8B5CF6]/25",
     muted: "bg-transparent text-[var(--text-muted)] border-[var(--border)]",
   };
   return (

@@ -341,8 +341,20 @@ export const api = {
       relativePath,
       base64Payload,
     }),
-  openStandalonePreviewWindow: (title: string, target: string, isUrl: boolean) =>
-    invoke<void>("open_standalone_preview_window", { title, target, isUrl }),
+  openStandalonePreviewWindow: (
+    title: string,
+    target: string,
+    isUrl: boolean,
+    width?: number,
+    height?: number,
+  ) =>
+    invoke<void>("open_standalone_preview_window", {
+      title,
+      target,
+      isUrl,
+      width: width ?? null,
+      height: height ?? null,
+    }),
   listProjectAiMessages: (projectId: string) =>
     invoke<AiMessageRecord[]>("list_project_ai_messages", { projectId }),
   saveProjectAiMessage: (
@@ -570,6 +582,55 @@ export const api = {
     }>("check_local_llama_status"),
   installLocalLlamaModel: (modelTag: string) =>
     invoke<string>("install_local_llama_model", { modelTag }),
+  checkOpenClawStatus: () =>
+    invoke<{
+      installed: boolean;
+      version: string;
+      gateway_running: boolean;
+      gateway_output: string;
+      mcp_tools: string[];
+      openrouter_configured: boolean;
+    }>("check_openclaw_status"),
+  installOpenClawCli: () =>
+    invoke<{
+      success: boolean;
+      exit_code: number;
+      command: string;
+      stdout: string;
+      stderr: string;
+    }>("install_openclaw_cli"),
+  onboardOpenClawOpenRouter: (apiKey?: string | null, model?: string | null) =>
+    invoke<{
+      success: boolean;
+      exit_code: number;
+      command: string;
+      stdout: string;
+      stderr: string;
+    }>("onboard_openclaw_openrouter", { apiKey: apiKey ?? null, model: model ?? null }),
+  controlOpenClawGateway: (action: "start" | "stop" | "restart" | "status" | "health" | "probe" | "install" | "doctor") =>
+    invoke<{
+      success: boolean;
+      exit_code: number;
+      command: string;
+      stdout: string;
+      stderr: string;
+    }>("control_openclaw_gateway", { action }),
+  runOpenClawCli: (args: string, workingDir?: string | null) =>
+    invoke<{
+      success: boolean;
+      exit_code: number;
+      command: string;
+      stdout: string;
+      stderr: string;
+    }>("run_openclaw_cli", { args, workingDir: workingDir ?? null }),
+  runOpenClawAgent: (message: string, profile?: string | null, workingDir?: string | null) =>
+    invoke<{
+      success: boolean;
+      exit_code: number;
+      command: string;
+      stdout: string;
+      stderr: string;
+    }>("run_openclaw_agent", { message, profile: profile ?? null, workingDir: workingDir ?? null }),
   runLocalLlamaGate: (modelTag: string, prompt: string, historySummary: string) =>
     invoke<{
       used_local_llama: boolean;

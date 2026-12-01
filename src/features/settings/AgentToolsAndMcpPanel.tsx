@@ -1,10 +1,13 @@
 import React, { useEffect, useState } from "react";
 import {
+  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
   Globe,
+  Loader2,
+  Play,
   Plug,
   Plus,
   RefreshCw,
@@ -13,6 +16,7 @@ import {
   Trash2,
   Wrench,
 } from "lucide-react";
+import { api } from "@/services/api";
 import {
   AGENT_BUILTIN_TOOLS,
   MCP_MARKET_PRESETS,
@@ -576,6 +580,204 @@ export const AgentToolsAndMcpPanel: React.FC = () => {
           </div>
         )}
       </Card>
+
+      <OpenClawGatewayCard />
     </div>
+  );
+};
+
+const OpenClawGatewayCard: React.FC = () => {
+  const { addToast } = useAppStore();
+  const [status, setStatus] = useState<Awaited<ReturnType<typeof api.checkOpenClawStatus>> | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [installing, setInstalling] = useState(false);
+  const [onboarding, setOnboarding] = useState(false);
+  const [orKeyInput, setOrKeyInput] = useState("");
+  const [orModelInput, setOrModelInput] = useState("openrouter/auto");
+  const [cliInput, setCliInput] = useState("status --json");
+  const [runningCli, setRunningCli] = useState(false);
+  const [cliOutput, setCliOutput] = useState<string>("");
+
+  const refresh = async () => {
+    setLoading(true);
+    try {
+      const s = await api.checkOpenClawStatus();
+      setStatus(s);
+    } catch {
+      // Ignore outside Tauri
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refresh();
+  }, []);
+
+  const runSubcommand = async (cmd: string) => {
+    if (!cmd.trim()) return;
+    setRunningCli(true);
+    try {
+      const res = await api.runOpenClawCli(cmd);
+      setCliOutput([`$ ${res.command}`, res.stdout, res.stderr].filter(Boolean).join("\n\n"));
+      if (!res.success) {
+        addToast({ type: "warning", title: "OpenClaw CLI notice", description: res.stderr || `Exit ${res.exit_code}` });
+      }
+    } catch (err) {
+      setCliOutput(String(err));
+      addToast({ type: "error", title: "OpenClaw CLI error", description: String(err) });
+    } finally {
+      setRunningCli(false);
+    }
+  };
+
+  return (
+    <Card className="p-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Bot className="w-4 h-4 text-[var(--primary)]" />
+          <div>
+            <h2 className="text-sm font-semibold">OpenClaw CLI &amp; OpenRouter Runtime</h2>
+            <p className="text-[11px] text-[var(--text-muted)]">
+              Install OpenClaw, onboard OpenRouter, manage the Gateway daemon, and run OpenClaw CLI commands. Blue Wizard also uses these tools automatically.
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-1.5">
+          <Badge variant={status?.installed ? "success" : "warning"}>
+            {status?.installed ? `Installed (${status.version})` : "Not Installed"}
+          </Badge>
+          <Badge variant={status?.gateway_running ? "success" : "default"}>
+            {status?.gateway_running ? "Gateway Online" : "Gateway Stopped"}
+          </Badge>
+          <Badge variant={status?.openrouter_configured ? "success" : "default"}>
+            {status?.openrouter_configured ? "OpenRouter Key Ready" : "OpenRouter Unconfigured"}
+          </Badge>
+          <Button size="sm" variant="outline" onClick={() => void refresh()} disabled={loading}>
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+          </Button>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap gap-2">
+        <Button
+          size="sm"
+          variant={status?.installed ? "outline" : "primary"}
+          disabled={installing}
+          onClick={async () => {
+            setInstalling(true);
+            try {
+              const res = await api.installOpenClawCli();
+              setCliOutput([`$ ${res.command}`, res.stdout, res.stderr].filter(Boolean).join("\n\n"));
+              addToast({ type: "success", title: "OpenClaw CLI installed" });
+              await refresh();
+            } catch (err) {
+              addToast({ type: "error", title: "OpenClaw install failed", description: String(err) });
+            } finally {
+              setInstalling(false);
+            }
+          }}
+        >
+          {installing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Terminal className="w-3.5 h-3.5" />}
+          {status?.installed ? "Update OpenClaw CLI" : "Install OpenClaw CLI"}
+        </Button>
+
+        {(["start", "stop", "restart", "doctor"] as const).map((act) => (
+          <Button
+            key={act}
+            size="sm"
+            variant="outline"
+            disabled={!status?.installed}
+            onClick={async () => {
+              try {
+                const res = await api.controlOpenClawGateway(act);
+                setCliOutput([`$ ${res.command}`, res.stdout, res.stderr].filter(Boolean).join("\n\n"));
+                addToast({ type: res.success ? "success" : "warning", title: `openclaw ${act}` });
+                await refresh();
+              } catch (err) {
+                addToast({ type: "error", title: `Gateway ${act} failed`, description: String(err) });
+              }
+            }}
+          >
+            {act === "start" ? <Play className="w-3 h-3" /> : null}
+            {act.charAt(0).toUpperCase() + act.slice(1)} Gateway
+          </Button>
+        ))}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-2 border-t border-[var(--border)]">
+        <Input
+          type="password"
+          value={orKeyInput}
+          onChange={(e) => setOrKeyInput(e.target.value)}
+          placeholder={status?.openrouter_configured ? "OpenRouter key saved (or paste new)" : "sk-or-v1-... OpenRouter API Key"}
+        />
+        <Input
+          value={orModelInput}
+          onChange={(e) => setOrModelInput(e.target.value)}
+          placeholder="openrouter/auto or nvidia/llama-3.3-nemotron-super-49b-v1.5"
+        />
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={onboarding || !status?.installed}
+          onClick={async () => {
+            setOnboarding(true);
+            try {
+              const res = await api.onboardOpenClawOpenRouter(orKeyInput || null, orModelInput || null);
+              setCliOutput([`$ ${res.command}`, res.stdout, res.stderr].filter(Boolean).join("\n\n"));
+              setOrKeyInput("");
+              addToast({ type: "success", title: "OpenClaw + OpenRouter connected" });
+              await refresh();
+            } catch (err) {
+              addToast({ type: "error", title: "OpenRouter onboarding failed", description: String(err) });
+            } finally {
+              setOnboarding(false);
+            }
+          }}
+        >
+          {onboarding ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plug className="w-3.5 h-3.5" />}
+          Onboard OpenRouter
+        </Button>
+      </div>
+
+      <div className="space-y-2 pt-2 border-t border-[var(--border)]">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {["status --json", "agents list", "mcp list", "mcp tools", "models list"].map((quick) => (
+            <button
+              key={quick}
+              type="button"
+              onClick={() => {
+                setCliInput(quick);
+                void runSubcommand(quick);
+              }}
+              className="px-2 py-0.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[10px] font-mono text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            >
+              openclaw {quick}
+            </button>
+          ))}
+        </div>
+        <div className="flex gap-2">
+          <Input
+            value={cliInput}
+            onChange={(e) => setCliInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") void runSubcommand(cliInput);
+            }}
+            placeholder='status --json | agent --message "..." --json | mcp add ...'
+            className="font-mono text-xs flex-1"
+          />
+          <Button size="sm" onClick={() => void runSubcommand(cliInput)} disabled={runningCli}>
+            {runningCli ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Terminal className="w-3.5 h-3.5" />}
+            Run CLI
+          </Button>
+        </div>
+        {cliOutput && (
+          <pre className="p-2.5 rounded bg-[var(--bg)] border border-[var(--border)] font-mono text-[11px] max-h-48 overflow-auto whitespace-pre-wrap text-[var(--text)]">
+            {cliOutput}
+          </pre>
+        )}
+      </div>
+    </Card>
   );
 };

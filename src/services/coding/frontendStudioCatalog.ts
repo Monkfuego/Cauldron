@@ -326,3 +326,338 @@ export function buildLivePreviewHtml(rawHtml: string, selectMode: boolean): stri
   }
   return `${base}\n${inspectorScript}`;
 }
+
+/**
+ * Bundles a multi-file React/TypeScript/CSS workspace in-browser using Babel Standalone
+ * and an ES module import map so real multi-file React apps render in Live Sandbox
+ * even before a local Vite dev server is started.
+ */
+export function buildMultiFileReactPreviewHtml(
+  sourceFiles: Record<string, string>,
+  selectMode: boolean,
+): string {
+  const normalized: Record<string, string> = {};
+  for (const [k, v] of Object.entries(sourceFiles)) {
+    normalized[k.replace(/\\/g, "/").replace(/^\/+/, "")] = v;
+  }
+
+  const cssBlocks = Object.entries(normalized)
+    .filter(([p]) => p.endsWith(".css"))
+    .map(([, content]) =>
+      content
+        .replace(/@tailwind\s+[^;]+;/g, "")
+        .replace(/@import\s+["']tailwindcss[^"']*["'];?/g, ""),
+    )
+    .join("\n");
+
+  const codeEntries: Record<string, string> = {};
+  for (const [p, content] of Object.entries(normalized)) {
+    if (/\.(tsx|ts|jsx|js)$/i.test(p) && !p.endsWith(".d.ts")) {
+      codeEntries[p] = content;
+    }
+  }
+
+  const entryFile =
+    [
+      "src/main.tsx",
+      "src/main.jsx",
+      "src/index.tsx",
+      "app/page.tsx",
+      "src/app/page.tsx",
+      "src/App.tsx",
+      "src/App.jsx",
+      "App.tsx",
+    ].find((cand) => cand in codeEntries) ?? Object.keys(codeEntries)[0];
+
+  if (!entryFile) {
+    return buildLivePreviewHtml(normalized["index.html"] || DEFAULT_PREVIEW_HTML, selectMode);
+  }
+
+  const serializedFiles = JSON.stringify(codeEntries).replace(/<\//g, "<\\/");
+  const rawIndexTitle =
+    normalized["index.html"]?.match(/<title>([^<]+)<\/title>/i)?.[1] || "Cauldron Live App";
+
+  // Lightweight virtual shims for React Native & Next.js imports so multi-file RN/Next previews render live in-browser
+  const virtualShimSetup = `
+    var rnShimCode = [
+      'import React from "react";',
+      'export var View = function(p){ return React.createElement("div", Object.assign({}, p, { style: Object.assign({ display: "flex", flexDirection: "column" }, p.style || {}) }), p.children); };',
+      'export var SafeAreaView = View;',
+      'export var ScrollView = function(p){ return React.createElement("div", Object.assign({}, p, { style: Object.assign({ overflowY: "auto" }, p.style || {}) }), p.children); };',
+      'export var Text = function(p){ return React.createElement("span", p, p.children); };',
+      'export var TextInput = function(p){ return React.createElement("input", Object.assign({}, p, { onChange: function(e){ p.onChangeText && p.onChangeText(e.target.value); p.onChange && p.onChange(e); } })); };',
+      'export var TouchableOpacity = function(p){ return React.createElement("button", Object.assign({ type: "button", onClick: p.onPress }, p, { style: Object.assign({ cursor: "pointer", background: "transparent", border: "none", textAlign: "left" }, p.style || {}) }), p.children); };',
+      'export var Pressable = TouchableOpacity;',
+      'export var Image = function(p){ return React.createElement("img", Object.assign({}, p, { src: p.source && p.source.uri ? p.source.uri : p.src })); };',
+      'export var FlatList = function(p){ return React.createElement("div", { style: p.style }, (p.data || []).map(function(item, index){ return React.createElement("div", { key: p.keyExtractor ? p.keyExtractor(item, index) : index }, p.renderItem({ item: item, index: index })); })); };',
+      'export var StyleSheet = { create: function(s){ return s; } };'
+    ].join("\\n");
+    var rnShimUrl = URL.createObjectURL(new Blob([rnShimCode], { type: "application/javascript" }));
+    var nextLinkCode = 'import React from "react"; export default function Link(p){ return React.createElement("a", Object.assign({ href: p.href || "#" }, p), p.children); }';
+    var nextLinkUrl = URL.createObjectURL(new Blob([nextLinkCode], { type: "application/javascript" }));
+  `;
+
+  const html = `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${rawIndexTitle.replace(/[<>&"]/g, "")}</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script type="importmap">
+  {
+    "imports": {
+      "react": "https://esm.sh/react@19.0.0",
+      "react-dom": "https://esm.sh/react-dom@19.0.0",
+      "react-dom/client": "https://esm.sh/react-dom@19.0.0/client",
+      "react/jsx-runtime": "https://esm.sh/react@19.0.0/jsx-runtime",
+      "lucide-react": "https://esm.sh/lucide-react@0.475.0?external=react"
+    }
+  }
+  </script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; }
+    ${cssBlocks}
+  </style>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased">
+  <div id="root">
+    <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:13px;">
+      Compiling multi-file preview...
+    </div>
+  </div>
+  <script>
+    (function() {
+      var FILES = ${serializedFiles};
+      var ENTRY = ${JSON.stringify(entryFile)};
+      var blobCache = {};
+      var blobToFile = {};
+      ${virtualShimSetup}
+
+      function mapStack(raw) {
+        var out = String(raw || '');
+        var urls = Object.keys(blobToFile);
+        for (var i = 0; i < urls.length; i++) {
+          out = out.split(urls[i]).join(blobToFile[urls[i]]);
+        }
+        return out;
+      }
+
+      function showErr(title, detail) {
+        var mapped = mapStack(detail);
+        try {
+          window.parent.postMessage({ type: 'cauldron:preview-error', title: String(title), detail: mapped }, '*');
+        } catch (_) {}
+        var root = document.getElementById('root');
+        if (!root) return;
+        root.innerHTML = '<div style="padding:20px;margin:20px;border-radius:12px;border:1px solid #ef4444;background:#1f1218;color:#fecaca;font-family:monospace;font-size:12px;white-space:pre-wrap;">'
+          + '<strong>' + String(title) + '</strong>\\n\\n' + mapped + '</div>';
+      }
+      window.__cauldronShowErr = showErr;
+
+      window.addEventListener('error', function(e) {
+        var detail = (e.error && e.error.stack) ? e.error.stack : ((e.filename ? (e.filename + ':' + e.lineno + ':' + e.colno + '\\n') : '') + (e.message || String(e.error || e)));
+        showErr('Runtime Error', detail);
+      });
+      window.addEventListener('unhandledrejection', function(e) {
+        showErr('Unhandled Promise Rejection', e.reason && e.reason.stack ? e.reason.stack : String(e.reason));
+      });
+
+      function resolvePath(fromFile, spec) {
+        if (spec.startsWith('@/')) spec = 'src/' + spec.slice(2);
+        else if (spec.startsWith('./') || spec.startsWith('../')) {
+          var parts = fromFile.split('/');
+          parts.pop();
+          var segs = spec.split('/');
+          for (var i = 0; i < segs.length; i++) {
+            if (segs[i] === '.' || segs[i] === '') continue;
+            if (segs[i] === '..') parts.pop();
+            else parts.push(segs[i]);
+          }
+          spec = parts.join('/');
+        } else {
+          return null;
+        }
+        var candidates = [spec, spec + '.tsx', spec + '.ts', spec + '.jsx', spec + '.js', spec + '/index.tsx', spec + '/index.ts', spec + '/index.js'];
+        for (var j = 0; j < candidates.length; j++) {
+          if (FILES[candidates[j]] !== undefined) return candidates[j];
+        }
+        return null;
+      }
+
+      function compileFile(filePath, visiting) {
+        if (blobCache[filePath]) return blobCache[filePath];
+        if (visiting[filePath]) return '';
+        visiting[filePath] = true;
+
+        var src = FILES[filePath] || '';
+        // Strip CSS side-effect imports and Next.js directives
+        src = src.replace(/^\\s*["']use client["'];?\\s*$/gm, '');
+        src = src.replace(/^\\s*import\\s+["'][^"']+\\.css["'];?\\s*$/gm, '');
+        // Rewrite local relative, @/, react-native, and next/link imports to compiled blob URLs
+        // Rewrite unknown bare npm package specifiers (e.g. canvas-confetti, clsx, recharts) to esm.sh
+        var importMapPkgs = {
+          'react': true,
+          'react-dom': true,
+          'react-dom/client': true,
+          'react/jsx-runtime': true,
+          'lucide-react': true
+        };
+        src = src.replace(/(from\\s+|import\\s+)(["'])([^"']+)(["'])/g, function(full, prefix, q1, spec, q2) {
+          if (spec === 'react-native') return prefix + q1 + rnShimUrl + q2;
+          if (spec === 'next/link') return prefix + q1 + nextLinkUrl + q2;
+          var target = resolvePath(filePath, spec);
+          if (!target) {
+            var isBare = spec && !spec.startsWith('.') && !spec.startsWith('/') && !spec.startsWith('http://') && !spec.startsWith('https://') && !spec.startsWith('blob:') && !spec.startsWith('data:');
+            if (isBare && !importMapPkgs[spec]) {
+              return prefix + q1 + 'https://esm.sh/' + spec + '?external=react,react-dom' + q2;
+            }
+            return full;
+          }
+          var url = compileFile(target, visiting);
+          return prefix + q1 + url + q2;
+        });
+
+        var tsTypeExports = [];
+        src.replace(/^\\s*export\\s+(?:declare\\s+)?(?:type|interface)\\s+([A-Za-z_$][A-Za-z0-9_$]*)/gm, function(full, name) {
+          if (tsTypeExports.indexOf(name) === -1) tsTypeExports.push(name);
+          return full;
+        });
+
+        var transformed = window.Babel.transform(src, {
+          filename: filePath,
+          presets: [
+            ['react', { runtime: 'automatic' }],
+            'typescript'
+          ]
+        }).code;
+
+        // Emit runtime undefined stubs for stripped TS type/interface exports so barrel re-exports (export { Foo } from './types') and non-type imports never throw ESM SyntaxError
+        for (var tIdx = 0; tIdx < tsTypeExports.length; tIdx++) {
+          var tName = tsTypeExports[tIdx];
+          var hasRuntimeExport = new RegExp('\\\\bexport\\\\s+(?:const|let|var|function|class)\\\\s+' + tName + '\\\\b|\\\\bexport\\\\s*\\\\{[^}]*\\\\b' + tName + '\\\\b').test(transformed);
+          if (!hasRuntimeExport) {
+            transformed += '\\nexport var ' + tName + ' = undefined;';
+          }
+        }
+
+        // Auto-provide a default export if a component/module only used named exports (e.g. export function Navbar)
+        if (!/\\bexport\\s+default\\b/.test(transformed)) {
+          var stem = (filePath.split('/').pop() || '').replace(/\\.[^.]+$/, '');
+          var stemRe = stem ? new RegExp('\\\\bexport\\\\s+(?:function|const|let|var|class)\\\\s+(' + stem.replace(/[^A-Za-z0-9_$]/g, '') + ')\\\\b') : null;
+          var mStem = stemRe ? transformed.match(stemRe) : null;
+          var mPascal = transformed.match(/\\bexport\\s+(?:function|const|let|var|class)\\s+([A-Z][A-Za-z0-9_$]*)\\b/);
+          var defName = (mStem && mStem[1]) || (mPascal && mPascal[1]);
+          if (defName) {
+            transformed += '\\nexport default ' + defName + ';';
+          }
+        }
+
+        var blobUrl = URL.createObjectURL(new Blob([transformed], { type: 'application/javascript' }));
+        blobCache[filePath] = blobUrl;
+        blobToFile[blobUrl] = filePath;
+        return blobUrl;
+      }
+
+      try {
+        var entryUrl = compileFile(ENTRY, {});
+        if (ENTRY.endsWith('App.tsx') || ENTRY.endsWith('App.jsx') || ENTRY.endsWith('page.tsx')) {
+          var wrapper = 'import React from "react"; import { createRoot } from "react-dom/client"; import * as EntryMod from "' + entryUrl + '"; var AppComp = EntryMod.default || EntryMod.App || Object.values(EntryMod).find(function(v){ return typeof v === "function"; }); if (!AppComp) { throw new Error("Entry module does not export a React component."); } class CauldronBoundary extends React.Component { constructor(p){ super(p); this.state = { err: null }; } static getDerivedStateFromError(err){ return { err: err }; } componentDidCatch(err, info){ if (window.__cauldronShowErr) { window.__cauldronShowErr("Runtime Error", (err && err.stack ? err.stack : String(err)) + (info && info.componentStack ? "\\nComponent Stack:" + info.componentStack : "")); } } render(){ if (this.state.err) return null; return React.createElement(AppComp); } } createRoot(document.getElementById("root")).render(React.createElement(CauldronBoundary)); setTimeout(function(){ if (!document.getElementById("root")?.textContent?.includes("Runtime Error")) { try { window.parent.postMessage({ type: "cauldron:preview-ready" }, "*"); } catch(e){} } }, 80);';
+          var bootUrl = URL.createObjectURL(new Blob([wrapper], { type: 'application/javascript' }));
+          import(bootUrl).catch(function(err) { showErr('Mount Error', err && err.stack ? err.stack : String(err)); });
+        } else {
+          import(entryUrl).then(function() { try { window.parent.postMessage({ type: 'cauldron:preview-ready' }, '*'); } catch(e){} }).catch(function(err) { showErr('Module Load Error', err && err.stack ? err.stack : String(err)); });
+        }
+      } catch (err) {
+        showErr('Compile Error', err && err.stack ? err.stack : String(err));
+      }
+    })();
+  </script>
+</body>
+</html>`;
+
+  return buildLivePreviewHtml(html, selectMode);
+}
+
+/**
+ * Wraps standalone pop-out HTML in an authentic phone or tablet device bezel
+ * when popping out from Mobile/Tablet mode, or returns full-bleed web HTML for Desktop/Laptop.
+ */
+export function wrapPreviewInDeviceFrame(
+  innerHtml: string,
+  deviceId: DevicePresetId,
+  rotated: boolean,
+): string {
+  if (deviceId !== "phone" && deviceId !== "tablet") {
+    return innerHtml;
+  }
+  const w = deviceId === "phone" ? (rotated ? 844 : 390) : rotated ? 1024 : 768;
+  const h = deviceId === "phone" ? (rotated ? 390 : 844) : rotated ? 768 : 1024;
+  const radius = deviceId === "phone" ? 44 : 26;
+  const escapedDoc = innerHtml.replace(/&/g, "&amp;").replace(/"/g, "&quot;");
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Cauldron ${deviceId === "phone" ? "Phone" : "Tablet"} Preview</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: radial-gradient(circle at top, #181826, #07070b 75%);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    .bezel {
+      position: relative;
+      width: ${w + 24}px;
+      height: ${h + 24}px;
+      max-width: calc(100vw - 24px);
+      max-height: calc(100vh - 24px);
+      padding: 12px;
+      border-radius: ${radius + 10}px;
+      background: linear-gradient(145deg, #272736, #111119);
+      border: 2px solid #35354a;
+      box-shadow: 0 30px 80px rgba(0, 0, 0, 0.75), inset 0 1px 1px rgba(255, 255, 255, 0.14);
+      display: flex;
+      flex-direction: column;
+    }
+    .notch {
+      position: absolute;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: ${deviceId === "phone" ? "104px" : "10px"};
+      height: ${deviceId === "phone" ? "22px" : "10px"};
+      border-radius: 999px;
+      background: #09090d;
+      border: 1px solid #232332;
+      z-index: 10;
+      pointer-events: none;
+    }
+    iframe {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      border-radius: ${radius}px;
+      background: #ffffff;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+  <div class="bezel">
+    <div class="notch"></div>
+    <iframe srcdoc="${escapedDoc}" sandbox="allow-scripts allow-forms allow-modals"></iframe>
+  </div>
+</body>
+</html>`;
+}

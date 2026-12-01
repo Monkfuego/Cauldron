@@ -220,7 +220,7 @@ export const CodeStudioPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
+    const providers = ["openai", "anthropic", "gemini", "openrouter", "openai_compatible"] as const;
     Promise.all(providers.map(async (p) => ((await api.checkAiApiKey(p).catch(() => false)) ? p : null)))
       .then((res) => setConfiguredProviders(res.filter((x): x is NonNullable<typeof x> => x !== null)));
   }, [settings.ai_provider, settings.ai_model]);
@@ -530,6 +530,27 @@ export const CodeStudioPage: React.FC = () => {
     setPrompt("");
     persistProjectPatch(selectedProject.id, { draftPrompt: "" });
     api.saveProjectAiMessage(selectedProject.id, "user", trimmed, 0, activeModel.model).catch(() => {});
+
+    // Direct run intent: execute existing/known run command instead of regenerating a full file plan
+    if (/^(now\s+run|run(\s+it|\s+now|\s+app|\s+server|\s+tests?)?|start\s+(dev|server|app)|execute)$/i.test(trimmed)) {
+      const candidateCmd =
+        (planResult?.run_command || "").trim() ||
+        (runCmd || "").trim() ||
+        (files.some((f) => !f.is_dir && f.relative_path === "package.json") ? "npm run build" : "");
+      if (candidateCmd) {
+        setShowTerminal(true);
+        setChatTurns((prev) => [
+          ...prev,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            text: `Running \`${candidateCmd}\` in the integrated terminal.`,
+          },
+        ]);
+        void handleRunCommand(candidateCmd);
+        return;
+      }
+    }
 
     const reqId = ++generationIdRef.current;
     setGenerating(true);
@@ -1623,6 +1644,14 @@ ${trimmed}`;
                         <span className="text-teal-600 dark:text-[#2DD4BF]">{formatTermPrompt(activeTermCwd)}</span>
                         <Loader2 className="w-3 h-3 animate-spin text-[var(--primary)]" />
                         <span className="text-[var(--text-muted)] text-[11px]">running...</span>
+                        <button
+                          type="button"
+                          onClick={() => setRunningCmd(false)}
+                          className="ml-2 px-1.5 py-0.5 rounded border border-[var(--border)] text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface)] cursor-pointer"
+                          title="Reset terminal busy indicator"
+                        >
+                          Reset
+                        </button>
                       </div>
                     ) : (
                       <div className="flex items-center min-w-0">
@@ -1918,7 +1947,7 @@ ${trimmed}`;
                         <Button
                           size="sm"
                           variant="secondary"
-                          disabled={runningCmd || !selectedProject?.folder_path}
+                          disabled={!selectedProject?.folder_path}
                           onClick={() => {
                             const cmd = turn.plan!.run_command!;
                             openConfirm({

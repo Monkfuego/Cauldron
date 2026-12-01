@@ -80,6 +80,11 @@ const TerminalPage = lazy(() =>
 export const App: React.FC = () => {
   const { route, selectedProjectId, settings, setSettings } = useAppStore();
   const [activeProjectName, setActiveProjectName] = useState<string | undefined>(undefined);
+  const [visitedRoutes, setVisitedRoutes] = useState<string[]>(() => [route]);
+
+  useEffect(() => {
+    setVisitedRoutes((prev) => (prev.includes(route) ? prev : [...prev, route]));
+  }, [route]);
 
   useEffect(() => {
     const splash = document.getElementById("cauldron-boot-splash");
@@ -186,8 +191,8 @@ export const App: React.FC = () => {
       .catch(() => {});
   }, [route, activeProjectName, settings.discord_rpc_enabled, settings.discord_client_id]);
 
-  const renderPage = () => {
-    switch (route) {
+  const renderRouteComponent = (targetRoute: string) => {
+    switch (targetRoute) {
       case "dashboard":
         return <DashboardPage />;
       case "architect":
@@ -253,11 +258,22 @@ export const App: React.FC = () => {
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         <TopBar activeProjectName={activeProjectName} />
         <main className="flex-1 overflow-y-auto">
-          <ErrorBoundary key={route}>
-            <Suspense fallback={<PageLoadingFallback />}>
-              {renderPage()}
-            </Suspense>
-          </ErrorBoundary>
+          {visitedRoutes.map((visited) => {
+            const isActive = visited === route;
+            return (
+              <div
+                key={visited}
+                className={isActive ? "h-full w-full" : "hidden"}
+                aria-hidden={!isActive}
+              >
+                <ErrorBoundary key={visited}>
+                  <Suspense fallback={<PageLoadingFallback />}>
+                    {renderRouteComponent(visited)}
+                  </Suspense>
+                </ErrorBoundary>
+              </div>
+            );
+          })}
         </main>
       </div>
       <CommandPalette />

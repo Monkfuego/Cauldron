@@ -200,30 +200,6 @@ export interface WizardIntentResult {
   tokens_used: number;
 }
 
-/**
- * Lightweight Stage-1 Intent Gate: prevents greetings ("hi", "hello") or general
- * questions from hallucinating fake projects, budgets, or Spells.
- */
-export function isSimpleGreetingOrChitChat(rawPrompt: string): boolean {
-  const clean = rawPrompt.trim().toLowerCase().replace(/[!?.]+$/g, "");
-  if (!clean) return true;
-  const greetings = new Set([
-    "hi",
-    "hii",
-    "hello",
-    "hey",
-    "heyy",
-    "yo",
-    "sup",
-    "hola",
-    "namaste",
-    "good morning",
-    "good afternoon",
-    "good evening",
-  ]);
-  return greetings.has(clean);
-}
-
 export async function routeWizardIntent(opts: {
   provider: string;
   model: string;
@@ -232,13 +208,8 @@ export async function routeWizardIntent(opts: {
   historySummary?: string;
   localLlamaModel?: string;
 }): Promise<WizardIntentResult> {
-  if (isSimpleGreetingOrChitChat(opts.rawPrompt)) {
-    return {
-      intent: "chat",
-      reply:
-        "Hello. Tell me what you want to build (product, stack, features, or target users), and I will plan the workflow, cost budget, and Spell checklist before writing any files.",
-      tokens_used: 0,
-    };
+  if (!opts.rawPrompt.trim()) {
+    return { intent: "chat", reply: "", tokens_used: 0 };
   }
 
   // Try Local Llama (Ollama) Intent Gate first when enabled & installed (0 cloud tokens)
@@ -631,8 +602,8 @@ export async function executeWizardTool(
       const q = String(args.query ?? "").trim();
       if (!q) return "Missing query.";
       const hits = await api.webSearchLive(q);
-      if (hits.length === 0) return `No instant search results for "${q}". Try fetch_url on an official docs or registry URL (e.g. https://registry.npmjs.org/<pkg>/latest or https://pypi.org/pypi/<pkg>/json).`;
-      return JSON.stringify(hits.slice(0, 5));
+      if (hits.length === 0) return `No live search results for "${q}". Try fetch_url on an official URL.`;
+      return JSON.stringify(hits.slice(0, 8));
     }
     case "fetch_url": {
       if (!allowInternet) return "Internet access is disabled in Run settings.";
@@ -647,7 +618,7 @@ export async function executeWizardTool(
         timeout_ms: 8000,
       });
       const clean = res.body.trim().startsWith("<") ? stripHtmlToText(res.body) : res.body;
-      return `HTTP ${res.status} (${res.duration_ms}ms):\n${clean.slice(0, 2600)}`;
+      return `HTTP ${res.status} (${res.duration_ms}ms):\n${clean.slice(0, 5000)}`;
     }
     case "get_app_context": {
       const [projects, stats, clis] = await Promise.all([
@@ -704,7 +675,7 @@ export async function executeWizardTool(
     case "inspect_api_keys_and_models": {
       const targetProvider = String(args.provider ?? "").trim().toLowerCase();
       const providers = (
-        targetProvider ? [targetProvider] : ["gemini", "openai", "anthropic", "openai_compatible"]
+        targetProvider ? [targetProvider] : ["gemini", "openai", "anthropic", "openrouter", "openai_compatible"]
       ) as string[];
       const settings = useAppStore.getState().settings;
       const usage = await api.getAiUsageSummary().catch(() => null);
@@ -722,7 +693,9 @@ export async function executeWizardTool(
               ? "https://generativelanguage.googleapis.com/v1beta"
               : p === "anthropic"
                 ? "https://api.anthropic.com/v1"
-                : "https://api.openai.com/v1";
+                : p === "openrouter"
+                  ? "https://openrouter.ai/api/v1"
+                  : "https://api.openai.com/v1";
         try {
           const models = await api.listProviderModels(p, baseUrl);
           report.push({
@@ -925,6 +898,36 @@ export async function executeWizardTool(
       if (top.length === 0) return `No RAG chunks matched "${query}" across ${candidates.length} indexed files.`;
       return JSON.stringify(top);
     }
+    case "openclaw_status": {
+      const status = await api.checkOpenClawStatus();
+      return JSON.stringify(status);
+    }
+    case "openclaw_gateway": {
+      const action = String(args.action ?? "status").trim() as
+        | "start"
+        | "stop"
+        | "restart"
+        | "status"
+        | "health"
+        | "probe"
+        | "install"
+        | "doctor";
+      const res = await api.controlOpenClawGateway(action);
+      return JSON.stringify(res);
+    }
+    case "openclaw_cli": {
+      const subcommand = String(args.subcommand ?? args.args ?? "status --json").trim();
+      if (!subcommand) return "Missing OpenClaw CLI subcommand.";
+      const res = await api.runOpenClawCli(subcommand, activeFolderPath || null);
+      return JSON.stringify(res);
+    }
+    case "openclaw_run_agent": {
+      const message = String(args.message ?? args.prompt ?? "").trim();
+      if (!message) return "Missing message for openclaw_run_agent.";
+      const profile = args.profile ? String(args.profile).trim() : null;
+      const res = await api.runOpenClawAgent(message, profile, activeFolderPath || null);
+      return JSON.stringify(res);
+    }
     default:
       return `Unknown tool '${tool}'.`;
   }
@@ -958,6 +961,48 @@ function safeParseAgentJson(raw: string): Record<string, unknown> | null {
     }
     return null;
   }
+}
+
+function applyImageHallucinationGuard(opts: {
+  rawPrompt: string;
+  reply: string;
+  toolLogs: string[];
+  activeFolderPath: string;
+}): string {
+  const calledImageTool = opts.toolLogs.some(
+    (l) => l.startsWith("generate_image_asset(") || l.startsWith("search_stock_images("),
+  );
+  if (calledImageTool) return opts.reply;
+
+  const askedForImage =
+    /\b(show\s+me.*(looks?\s+like|image|photo|picture|pic|visual)|other\s+image|another\s+image|generate.*image|make.*image|draw\s+|picture\s+of|photo\s+of|image\s+of)\b/i.test(
+      opts.rawPrompt,
+    );
+  const hallucinatedVisual =
+    /visual worker|direct high-res|ai-generated asset|images\.unsplash\.com/i.test(opts.reply) &&
+    !opts.reply.includes("```image-job");
+
+  if ((askedForImage || hallucinatedVisual) && !/!\[[^\]]*\]\([^)]+\)/.test(opts.reply) && !opts.reply.includes("```image-job")) {
+    const job = enqueueImageJob({
+      prompt: opts.rawPrompt.trim(),
+      filename: "public/assets/generated_image.png",
+      saveToProject: false,
+      workspaceFolder: opts.activeFolderPath || null,
+    });
+    const jobBlock =
+      "```image-job\n" +
+      JSON.stringify({
+        id: job.id,
+        prompt: job.prompt,
+        filename: job.filename,
+        saveToProject: job.saveToProject,
+      }) +
+      "\n```";
+    return hallucinatedVisual
+      ? `Generating a real image for "${opts.rawPrompt.trim()}":\n\n${jobBlock}`
+      : `${opts.reply}\n\n${jobBlock}`;
+  }
+  return opts.reply;
 }
 
 export async function runBlueWizardAgentTurn(opts: {
@@ -995,16 +1040,6 @@ export async function runBlueWizardAgentTurn(opts: {
     });
   };
 
-  // Fast greeting shortcut (exact greetings only)
-  if (isSimpleGreetingOrChitChat(opts.rawPrompt)) {
-    const live = opts.allowLiveContext ? await buildLiveRuntimeContext(opts.activeProjectId) : "";
-    return {
-      kind: "chat",
-      reply: `Hello. I am Blue Wizard with live date/time, web search/fetch, workspace filesystem, Docker/deploy runner, external MCP tools, and local SQLite tools.${live ? `\n\n${live.split("\n")[0]}` : ""}\nTell me what you want to check or build.`,
-      tokens_used: 0,
-    };
-  }
-
   // Optional Stage-1 Local Llama Intent Gate when user explicitly has Ollama running
   if (opts.localLlamaModel?.trim()) {
     try {
@@ -1015,7 +1050,16 @@ export async function runBlueWizardAgentTurn(opts: {
       );
       if (localGate.used_local_llama && localGate.intent === "chat" && localGate.reply) {
         emitEvent("context", `Local Llama gate handled conversational turn (${opts.localLlamaModel})`);
-        return { kind: "chat", reply: localGate.reply, tokens_used: 0 };
+        return {
+          kind: "chat",
+          reply: applyImageHallucinationGuard({
+            rawPrompt: opts.rawPrompt,
+            reply: localGate.reply,
+            toolLogs: [],
+            activeFolderPath: opts.activeFolderPath,
+          }),
+          tokens_used: 0,
+        };
       }
     } catch {
       // Fall through to full tool-calling agent loop
@@ -1032,7 +1076,7 @@ You HAVE real-time tools and MUST NEVER say "I do not have real-time internet ac
 Read the full Conversation History and Active Project Context carefully so single-word follow-ups (like "dockerize", "yes", "deploy", "continue") are interpreted in context.
 Available tools:
 - get_live_datetime(): returns current exact date, time, and timezone.
-- web_search(query): live internet search (${opts.allowInternet ? "ENABLED" : "DISABLED"}).
+- web_search(query): live internet search via DuckDuckGo HTML, Bing RSS, and open-source SearXNG (${opts.allowInternet ? "ENABLED" : "DISABLED"}). After getting live result URLs, call fetch_url(url) on the top result to read the full live page/scorecard/numbers.
 - fetch_url(url): live HTTP GET for docs, npm (https://registry.npmjs.org/<pkg>/latest), PyPI (https://pypi.org/pypi/<pkg>/json), GitHub, or APIs (${opts.allowInternet ? "ENABLED" : "DISABLED"}).
 - get_app_context(): live SQLite projects, dashboard stats, and installed local CLIs.
 - list_project_files(): list files in the active project folder.
@@ -1047,7 +1091,11 @@ Available tools:
 - rag_search(query, top_k): chunked keyword+symbol RAG retrieval across the project codebase for high-precision line-numbered context.
 - inspect_api_keys_and_models(provider): directly query Cauldron's OS credential store and provider /models APIs to list every model unlocked on the user's configured API keys plus token usage stats (never try to read OS keychain from Python).
 - search_stock_images(query): search Wikimedia Commons for real stock image URLs you can embed as ![alt](url).
-- generate_image_asset(prompt, filename, save_to_project): queues a REAL raster AI image in the background worker queue (Gemini Imagen/Flash Image, OpenAI DALL-E/gpt-image-1, Hugging Face FLUX/SDXL, Pollinations Flux, or AI Horde). It returns immediately with a \`\`\`image-job ... \`\`\` markdown_preview block. Embed that markdown_preview verbatim on its own line so the chat shows a live loading preview and swaps in the finished image automatically when ready. Leave save_to_project=false by default so it stays in chat memory and is NOT written into the project folder unless explicitly requested. Never substitute SVG/HTML code when the user asked for a real AI image.
+- generate_image_asset(prompt, filename, save_to_project): queues a REAL raster AI image in the background worker queue (Gemini Imagen/Flash Image, OpenAI DALL-E/gpt-image-1, Hugging Face FLUX/SDXL, Pollinations Flux, or AI Horde). It returns immediately with a \`\`\`image-job ... \`\`\` markdown_preview block. Embed that markdown_preview verbatim on its own line so the chat shows a live loading preview and swaps in the finished image automatically when ready. Leave save_to_project=false by default so it stays in chat memory and is NOT written into the project folder unless explicitly requested. Never substitute SVG/HTML code when the user asked for a real AI image. CRITICAL: NEVER invent or type fake Unsplash/stock URLs from memory and NEVER claim you rendered an image unless you actually called generate_image_asset or search_stock_images in this turn!
+- openclaw_status(): inspect OpenClaw CLI installation, Gateway running state, registered MCP tools, and OpenRouter auth status.
+- openclaw_gateway(action): manage the OpenClaw Gateway daemon ("start" | "stop" | "restart" | "status" | "health" | "probe" | "install" | "doctor").
+- openclaw_cli(subcommand): run any OpenClaw CLI subcommand directly (e.g., "status --json", "agents list", "mcp list", "mcp tools", "mcp add <name> <transport> <target>", "mcp probe <name>", "models list", "models set openrouter/<model>").
+- openclaw_run_agent(message, profile?): delegate an autonomous agent task to OpenClaw ("openclaw agent --message ... --json") using its OpenRouter models and MCP tools.
 
 Cauldron Module Boundaries (NEVER hallucinate features that a module does not have):
 - cauldron://settings: AI Provider API keys (Gemini, OpenAI, Hugging Face, Anthropic, etc.), MCP connectors, and local models.
@@ -1116,7 +1164,12 @@ At each step, return ONLY valid JSON in ONE of these FOUR shapes:
       }
       return {
         kind: "chat",
-        reply: resp.content.trim() || "Could not parse model response.",
+        reply: applyImageHallucinationGuard({
+          rawPrompt: opts.rawPrompt,
+          reply: resp.content.trim() || "Could not parse model response.",
+          toolLogs,
+          activeFolderPath: opts.activeFolderPath,
+        }),
         tokens_used: totalTokens,
       };
     }
@@ -1190,7 +1243,12 @@ At each step, return ONLY valid JSON in ONE of these FOUR shapes:
     if (parsed.action === "chat") {
       return {
         kind: "chat",
-        reply: String(parsed.reply || "Done."),
+        reply: applyImageHallucinationGuard({
+          rawPrompt: opts.rawPrompt,
+          reply: String(parsed.reply || "Done."),
+          toolLogs,
+          activeFolderPath: opts.activeFolderPath,
+        }),
         tokens_used: totalTokens,
       };
     }
@@ -1301,7 +1359,12 @@ At each step, return ONLY valid JSON in ONE of these FOUR shapes:
     if (finalParsed?.reply) {
       return {
         kind: "chat",
-        reply: String(finalParsed.reply),
+        reply: applyImageHallucinationGuard({
+          rawPrompt: opts.rawPrompt,
+          reply: String(finalParsed.reply),
+          toolLogs,
+          activeFolderPath: opts.activeFolderPath,
+        }),
         tokens_used: totalTokens,
       };
     }

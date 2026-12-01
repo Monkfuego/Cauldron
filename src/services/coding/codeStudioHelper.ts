@@ -1,7 +1,7 @@
 export interface CodeStudioModelOption {
   id: string;
   label: string;
-  provider: "openai" | "anthropic" | "gemini" | "openai_compatible";
+  provider: "openai" | "anthropic" | "gemini" | "openrouter" | "openai_compatible";
   model: string;
   baseUrl: string;
   tag: string;

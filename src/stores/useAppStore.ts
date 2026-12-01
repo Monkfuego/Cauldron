@@ -16,6 +16,8 @@ export interface WizardPlaygroundTurn {
   timestamp?: string;
   gitCommitHash?: string;
   attachments?: WizardTurnAttachment[];
+  isError?: boolean;
+  retryPrompt?: string;
   plan?: BlueWizardPlan;
 }
 

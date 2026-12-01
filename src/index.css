@@ -3,21 +3,21 @@
 
 @layer base {
   :root {
-    --bg: #f6f6f7;
+    --bg: #f4f5f8;
     --surface: #ffffff;
-    --surface-elevated: #f0f0f2;
+    --surface-elevated: #eceef3;
     --surface-solid: #ffffff;
-    --border: #e4e4e7;
-    --border-subtle: #f4f4f5;
-    --text: #09090b;
-    --text-muted: #52525b;
-    --primary: #7c3aed;
+    --border: #dcdde4;
+    --border-subtle: #ebecf0;
+    --text: #111827;
+    --text-muted: #4b5563;
+    --primary: #6d28d9;
     --primary-foreground: #ffffff;
-    --accent: rgba(124, 58, 237, 0.10);
+    --accent: rgba(109, 40, 217, 0.1);
     --danger: #dc2626;
-    --success: #16a34a;
-    --warning: #d97706;
-    --glass-shadow: 0 2px 12px rgba(0, 0, 0, 0.04);
+    --success: #15803d;
+    --warning: #b45309;
+    --glass-shadow: 0 1px 4px rgba(15, 23, 42, 0.06), 0 4px 16px rgba(15, 23, 42, 0.04);
     --glass-blur: blur(12px);
     --syn-kw: #af00db;
     --syn-lit: #0000ff;
@@ -83,9 +83,20 @@
   background: var(--surface);
 }
 
+:root:not(.dark) .glass-panel,
 :root:not(.dark) .glass-card {
   background: #ffffff;
+  box-shadow: var(--glass-shadow);
 }
+
+/* Ensure pastel dark-mode accent text stays readable on Light Theme surfaces */
+:root:not(.dark) .text-sky-300 { color: #0369a1; }
+:root:not(.dark) .text-purple-300 { color: #6d28d9; }
+:root:not(.dark) .text-emerald-300 { color: #047857; }
+:root:not(.dark) .text-amber-300 { color: #b45309; }
+:root:not(.dark) .text-rose-300 { color: #be123c; }
+:root:not(.dark) .text-\[\#38BDF8\] { color: #0284c7; }
+:root:not(.dark) .text-\[\#2DD4BF\] { color: #0f766e; }
 
 /* Signature vertical hairline grid texture */
 .editorial-grid {
@@ -117,6 +128,14 @@
 ::-webkit-scrollbar-thumb {
   background: rgba(255, 255, 255, 0.14);
   border-radius: 3px;
+}
+
+:root:not(.dark) ::-webkit-scrollbar-thumb {
+  background: rgba(15, 23, 42, 0.22);
+}
+
+:root:not(.dark) ::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 23, 42, 0.36);
 }
 
 :root:not(.dark) ::-webkit-scrollbar-thumb {

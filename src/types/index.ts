@@ -386,7 +386,7 @@ export interface AppSettings {
   theme: "dark" | "light";
   default_currency: string;
   workspace_root: string;
-  ai_provider: "openai" | "anthropic" | "gemini" | "openai_compatible";
+  ai_provider: "openai" | "anthropic" | "gemini" | "openrouter" | "openai_compatible";
   ai_model: string;
   ai_base_url: string;
   confirm_before_external_ai: boolean;

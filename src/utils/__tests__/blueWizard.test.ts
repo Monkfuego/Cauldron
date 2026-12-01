@@ -2,16 +2,10 @@ import { describe, expect, it } from "vitest";
 import {
   evaluateCommandGuardrail,
   generateSvgIllustrationAsset,
-  isSimpleGreetingOrChitChat,
   optimizeWizardQuery,
 } from "@/services/ai/blueWizardEngine";
 
 describe("blueWizardEngine", () => {
-  it("routes greetings to chat and real build prompts to build", () => {
-    expect(isSimpleGreetingOrChitChat("hi")).toBe(true);
-    expect(isSimpleGreetingOrChitChat("hello!")).toBe(true);
-    expect(isSimpleGreetingOrChitChat("Build a FastAPI SaaS portal")).toBe(false);
-  });
   it("optimizes queries and detects full-stack domain tags", () => {
     const res = optimizeWizardQuery(
       "Build a React   dashboard with FastAPI backend, Docker, and pytest suite",

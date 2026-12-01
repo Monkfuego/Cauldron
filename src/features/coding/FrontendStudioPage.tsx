@@ -1,26 +1,31 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
-  Bot,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronUp,
   Code2,
+  Copy,
   ExternalLink,
   FileCode2,
   FilePlus,
+  Figma,
+  Film,
   Folder,
   FolderOpen,
   FolderPlus,
   Globe,
+  GripHorizontal,
+  Image as ImageIcon,
   Laptop,
   Layers,
   Loader2,
-  Maximize2,
   Monitor,
   MousePointerClick,
   Pencil,
   Play,
+  Plus,
   RefreshCw,
   RotateCw,
   Save,
@@ -29,23 +34,28 @@ import {
   Sparkles,
   Square,
   Tablet,
+  Terminal,
   Trash2,
-  User,
   X,
 } from "lucide-react";
+import { WizardRichMessage } from "@/features/architect/WizardRichMessage";
 import { api } from "@/services/api";
 import {
   buildFileTree,
   CODE_STUDIO_MODEL_OPTIONS,
-  parseCodeStudioAiResponse,
   type CodeStudioPlanResponse,
   type FileTreeNode as ExplorerTreeNode,
 } from "@/services/coding/codeStudioHelper";
 import {
+  runFrontendStudioAgentTurn,
+  type FrontendAgentTrace,
+  type FrontendTargetFramework,
+} from "@/services/coding/frontendStudioEngine";
+import {
   buildLivePreviewHtml,
+  buildMultiFileReactPreviewHtml,
   DEFAULT_PREVIEW_HTML,
   DEVICE_PRESETS,
-  FRONTEND_DESIGN_PATTERNS,
   LOCAL_STUDIO_CONNECTORS,
   type DevicePresetId,
 } from "@/services/coding/frontendStudioCatalog";
@@ -60,11 +70,22 @@ interface SelectedDomElement {
   text: string;
 }
 
+interface StudioMediaAttachment {
+  id: string;
+  name: string;
+  kind: "image" | "video" | "figma";
+  previewUrl?: string;
+  images: { mime_type: string; data_base64: string }[];
+  note?: string;
+}
+
 interface StudioTurn {
   id: string;
   role: "user" | "assistant";
   text: string;
   modelLabel?: string;
+  isError?: boolean;
+  retryPrompt?: string;
   plan?: CodeStudioPlanResponse;
 }
 
@@ -84,7 +105,25 @@ export const FrontendStudioPage: React.FC = () => {
   const [configuredProviders, setConfiguredProviders] = useState<string[]>([]);
   const [selectedModelId, setSelectedModelId] = useState("");
   const [agentMode, setAgentMode] = useState<"planning" | "fast">("planning");
+  const [targetFramework, setTargetFramework] = useState<FrontendTargetFramework>("react_ts");
+  const [agentTraces, setAgentTraces] = useState<FrontendAgentTrace[]>([]);
+  const [showTraces, setShowTraces] = useState(true);
   const [autoApplyFiles, setAutoApplyFiles] = useState(true);
+
+  // Inspiration media & Figma connect state
+  const [mediaAttachments, setMediaAttachments] = useState<StudioMediaAttachment[]>([]);
+  const [showPlusMenu, setShowPlusMenu] = useState(false);
+  const [showFigmaModal, setShowFigmaModal] = useState(false);
+  const [figmaUrlInput, setFigmaUrlInput] = useState("");
+  const [figmaTokenInput, setFigmaTokenInput] = useState(() => {
+    try {
+      return localStorage.getItem("cauldron.figma_token") || "";
+    } catch {
+      return "";
+    }
+  });
+  const mediaInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
 
   // Multi-file code editor state (matching Code Studio)
   const [openTabs, setOpenTabs] = useState<string[]>([]);
@@ -110,7 +149,11 @@ export const FrontendStudioPage: React.FC = () => {
   const [previewSource, setPreviewSource] = useState<"sandbox" | "localhost">("sandbox");
   const [localhostUrl, setLocalhostUrl] = useState("http://localhost:5173");
   const [previewHtml, setPreviewHtml] = useState<string>(DEFAULT_PREVIEW_HTML);
+  const [workspaceSourceMap, setWorkspaceSourceMap] = useState<Record<string, string>>({});
+  const [previewError, setPreviewError] = useState<string | null>(null);
   const [standaloneModalOpen, setStandaloneModalOpen] = useState(false);
+  const [cutoutPos, setCutoutPos] = useState<{ x: number; y: number }>({ x: 520, y: 64 });
+  const dragOffsetRef = useRef<{ dx: number; dy: number } | null>(null);
   const [iframeKey, setIframeKey] = useState(0);
   const [deviceId, setDeviceId] = useState<DevicePresetId>("laptop");
   const [rotated, setRotated] = useState(false);
@@ -120,16 +163,41 @@ export const FrontendStudioPage: React.FC = () => {
   const [selectMode, setSelectMode] = useState(false);
   const [selectedElement, setSelectedElement] = useState<SelectedDomElement | null>(null);
 
-  // Agent state
+  // Agent state (persisted per project + shares common memory with Blue Wizard)
   const [prompt, setPrompt] = useState("");
-  const [turns, setTurns] = useState<StudioTurn[]>([]);
+  const [turns, setTurns] = useState<StudioTurn[]>(() => {
+    try {
+      const key = `cauldron.frontend_studio.turns.v1.${globalProjectId || "standalone"}`;
+      const raw = localStorage.getItem(key);
+      return raw ? (JSON.parse(raw) as StudioTurn[]) : [];
+    } catch {
+      return [];
+    }
+  });
   const [generating, setGenerating] = useState(false);
   const [latestPlan, setLatestPlan] = useState<CodeStudioPlanResponse | null>(null);
   const [applying, setApplying] = useState(false);
   const [startingServer, setStartingServer] = useState(false);
 
   const generationIdRef = useRef(0);
+  const autoFixAttemptsRef = useRef(0);
+  const lastAutoFixedErrRef = useRef<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  // Bolt/Lovable-style bottom Terminal & Console drawer state
+  const [showBottomTerminal, setShowBottomTerminal] = useState(true);
+  const [bottomTab, setBottomTab] = useState<"terminal" | "console">("terminal");
+  const [termShell, setTermShell] = useState<"powershell" | "cmd" | "gitbash">("powershell");
+  const [termInput, setTermInput] = useState("");
+  const [termCwd, setTermCwd] = useState("");
+  const [runningTermCmd, setRunningTermCmd] = useState(false);
+  const [termEntries, setTermEntries] = useState<
+    { id: string; cwd: string; cmd: string; ok: boolean; text: string; durationMs?: number }[]
+  >([]);
+  const [termHistory, setTermHistory] = useState<string[]>([]);
+  const [termHistIdx, setTermHistIdx] = useState(-1);
+  const termInputRef = useRef<HTMLInputElement>(null);
+  const termEndRef = useRef<HTMLDivElement>(null);
 
   const selectedProjectId = globalProjectId ?? projects[0]?.id ?? "";
   const selectedProject = useMemo(
@@ -142,7 +210,7 @@ export const FrontendStudioPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
+    const providers = ["openai", "anthropic", "gemini", "openrouter", "openai_compatible"] as const;
     Promise.all(providers.map(async (p) => ((await api.checkAiApiKey(p).catch(() => false)) ? p : null))).then((res) =>
       setConfiguredProviders(res.filter((x): x is NonNullable<typeof x> => x !== null)),
     );
@@ -175,16 +243,52 @@ export const FrontendStudioPage: React.FC = () => {
   const loadWorkspacePreview = useCallback(async () => {
     if (!selectedProject?.folder_path) {
       setFiles([]);
+      setWorkspaceSourceMap({});
       return;
     }
     try {
       const tree = await api.listProjectFiles(selectedProject.folder_path);
-      setFiles(tree);
+      const cleanTree = tree.filter(
+        (f) =>
+          !f.relative_path.startsWith("node_modules/") &&
+          !f.relative_path.startsWith(".git/") &&
+          !f.relative_path.startsWith("dist/") &&
+          !f.relative_path.startsWith("target/") &&
+          !f.relative_path.startsWith(".next/") &&
+          !f.relative_path.startsWith("__pycache__/") &&
+          !f.relative_path.startsWith(".cauldron_sandbox/"),
+      );
+      setFiles(cleanTree);
+      const sourceCandidates = cleanTree
+        .filter(
+          (f) =>
+            !f.is_dir &&
+            f.exists &&
+            /\.(tsx|ts|jsx|js|css|html)$/i.test(f.relative_path),
+        )
+        .slice(0, 35);
+
+      const loadedEntries = await Promise.all(
+        sourceCandidates.map(async (f) => {
+          try {
+            const content = await api.readProjectFile(selectedProject.folder_path!, f.relative_path);
+            return [f.relative_path, content] as const;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const nextMap: Record<string, string> = {};
+      for (const item of loadedEntries) {
+        if (item) nextMap[item[0]] = item[1];
+      }
+      setWorkspaceSourceMap(nextMap);
+
       const htmlCandidate = tree.find(
         (f) => !f.is_dir && f.exists && (f.relative_path === "index.html" || f.relative_path.endsWith("/index.html")),
       );
-      if (htmlCandidate) {
-        const content = await api.readProjectFile(selectedProject.folder_path, htmlCandidate.relative_path);
+      if (htmlCandidate && nextMap[htmlCandidate.relative_path]) {
+        const content = nextMap[htmlCandidate.relative_path];
         if (content.includes("<html") || content.includes("<body")) {
           setPreviewHtml(content);
         }
@@ -204,6 +308,25 @@ export const FrontendStudioPage: React.FC = () => {
   }, [loadWorkspacePreview]);
 
   useEffect(() => {
+    try {
+      const key = `cauldron.frontend_studio.turns.v1.${selectedProjectId || "standalone"}`;
+      const raw = localStorage.getItem(key);
+      setTurns(raw ? (JSON.parse(raw) as StudioTurn[]) : []);
+    } catch {
+      setTurns([]);
+    }
+  }, [selectedProjectId]);
+
+  useEffect(() => {
+    try {
+      const key = `cauldron.frontend_studio.turns.v1.${selectedProjectId || "standalone"}`;
+      localStorage.setItem(key, JSON.stringify(turns.slice(-40)));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [turns, selectedProjectId]);
+
+  useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [turns, generating]);
 
@@ -220,6 +343,12 @@ export const FrontendStudioPage: React.FC = () => {
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
+      if (ev.data && ev.data.type === "cauldron:preview-ready") {
+        setPreviewError(null);
+      }
+      if (ev.data && ev.data.type === "cauldron:preview-error") {
+        setPreviewError(`${String(ev.data.title || "Preview Error")}: ${String(ev.data.detail || "")}`);
+      }
       if (ev.data && ev.data.type === "cauldron:select-element") {
         setSelectedElement({
           selector: String(ev.data.selector || ""),
@@ -257,44 +386,184 @@ export const FrontendStudioPage: React.FC = () => {
     return Math.min(1, Number((available / frameDimensions.width).toFixed(3)));
   }, [zoomPct, frameDimensions, stageWidth]);
 
-  const renderedSrcDoc = useMemo(
-    () => buildLivePreviewHtml(previewHtml, selectMode),
-    [previewHtml, selectMode],
+  const hasReactEntry = useMemo(
+    () =>
+      ["src/main.tsx", "src/main.jsx", "src/index.tsx", "src/App.tsx", "src/App.jsx", "App.tsx"].some(
+        (p) => p in workspaceSourceMap,
+      ),
+    [workspaceSourceMap],
   );
 
-  const handlePopOut = async () => {
+  const renderedSrcDoc = useMemo(
+    () =>
+      hasReactEntry
+        ? buildMultiFileReactPreviewHtml(workspaceSourceMap, selectMode)
+        : buildLivePreviewHtml(previewHtml, selectMode),
+    [hasReactEntry, workspaceSourceMap, previewHtml, selectMode],
+  );
+
+  const handlePopOut = () => {
+    const defaultW = deviceId === "phone" ? 360 : deviceId === "tablet" ? 600 : 760;
+    const x = typeof window !== "undefined" ? Math.max(24, window.innerWidth - defaultW - 48) : 520;
+    const y = 56;
+    setCutoutPos({ x, y });
+    setStandaloneModalOpen(true);
+  };
+
+  const handleDragCutoutStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    if ((e.target as HTMLElement).closest("button")) return;
+    e.preventDefault();
+    dragOffsetRef.current = {
+      dx: e.clientX - cutoutPos.x,
+      dy: e.clientY - cutoutPos.y,
+    };
+    const onMove = (ev: PointerEvent) => {
+      if (!dragOffsetRef.current) return;
+      const nextX = Math.max(8, Math.min(window.innerWidth - 160, ev.clientX - dragOffsetRef.current.dx));
+      const nextY = Math.max(8, Math.min(window.innerHeight - 100, ev.clientY - dragOffsetRef.current.dy));
+      setCutoutPos({ x: nextX, y: nextY });
+    };
+    const onUp = () => {
+      dragOffsetRef.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+  };
+
+  const handleOpenNativeWindow = async () => {
     const title = selectedProject?.name
-      ? `${selectedProject.name} - Standalone Preview`
+      ? `${selectedProject.name} - ${deviceId === "phone" ? "Phone" : deviceId === "tablet" ? "Tablet" : "Web"} Preview`
       : "Cauldron Standalone Preview";
     const isUrl = previewSource === "localhost";
-    const target = isUrl ? localhostUrl : previewHtml;
-
+    const target = isUrl ? localhostUrl : renderedSrcDoc;
+    const popW =
+      deviceId === "phone" ? (rotated ? 860 : 420) : deviceId === "tablet" ? (rotated ? 1040 : 780) : 1280;
+    const popH =
+      deviceId === "phone" ? (rotated ? 430 : 860) : deviceId === "tablet" ? (rotated ? 780 : 1020) : 840;
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       try {
-        await api.openStandalonePreviewWindow(title, target, isUrl);
+        await api.openStandalonePreviewWindow(title, target, isUrl, popW, popH);
         return;
       } catch {
-        // Fall through to browser pop-out or in-app standalone modal
+        // Ignore if native binary hasn't restarted yet
       }
     }
-
-    if (isUrl) {
-      const win = window.open(localhostUrl, "_blank", "noopener,noreferrer");
-      if (!win) {
-        setStandaloneModalOpen(true);
-      }
-      return;
-    }
-
-    const blob = new Blob([previewHtml], { type: "text/html" });
+    const blob = new Blob([target], { type: "text/html" });
     const blobUrl = URL.createObjectURL(blob);
-    const win = window.open(blobUrl, "_blank", "width=1280,height=840");
-    if (!win) {
-      URL.revokeObjectURL(blobUrl);
-      setStandaloneModalOpen(true);
-      return;
-    }
+    window.open(isUrl ? localhostUrl : blobUrl, "_blank", `width=${popW},height=${popH}`);
     setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  };
+
+  const extractImageFile = (file: File): Promise<StudioMediaAttachment | null> =>
+    new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
+        const comma = dataUrl.indexOf(",");
+        if (comma === -1) return resolve(null);
+        const mime = file.type || "image/png";
+        resolve({
+          id: crypto.randomUUID(),
+          name: file.name || "screenshot.png",
+          kind: "image",
+          previewUrl: dataUrl,
+          images: [{ mime_type: mime, data_base64: dataUrl.slice(comma + 1) }],
+        });
+      };
+      reader.onerror = () => resolve(null);
+      reader.readAsDataURL(file);
+    });
+
+  const extractVideoKeyframes = (file: File): Promise<StudioMediaAttachment | null> =>
+    new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const video = document.createElement("video");
+      video.muted = true;
+      video.playsInline = true;
+      video.src = url;
+      video.onloadedmetadata = async () => {
+        const dur = Number.isFinite(video.duration) && video.duration > 0 ? video.duration : 2;
+        const times = [0.05, 0.35, 0.65, 0.9].map((r) => Math.min(dur - 0.05, Math.max(0, dur * r)));
+        const frames: { mime_type: string; data_base64: string }[] = [];
+        let thumbUrl: string | undefined;
+        const canvas = document.createElement("canvas");
+        const w = Math.min(960, video.videoWidth || 640);
+        const h = Math.round(((video.videoHeight || 360) / (video.videoWidth || 640)) * w);
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        for (const t of times) {
+          await new Promise<void>((resSeek) => {
+            video.onseeked = () => {
+              if (ctx) {
+                ctx.drawImage(video, 0, 0, w, h);
+                const jpeg = canvas.toDataURL("image/jpeg", 0.78);
+                if (!thumbUrl) thumbUrl = jpeg;
+                frames.push({ mime_type: "image/jpeg", data_base64: jpeg.split(",")[1] || "" });
+              }
+              resSeek();
+            };
+            video.currentTime = t;
+          });
+        }
+        URL.revokeObjectURL(url);
+        resolve({
+          id: crypto.randomUUID(),
+          name: file.name,
+          kind: "video",
+          previewUrl: thumbUrl,
+          images: frames,
+          note: `Screen recording "${file.name}" (${frames.length} keyframes sampled across ${dur.toFixed(1)}s).`,
+        });
+      };
+      video.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(null);
+      };
+    });
+
+  const handleInspirationFiles = async (fileList: FileList | File[]) => {
+    const items = Array.from(fileList);
+    const processed: StudioMediaAttachment[] = [];
+    for (const f of items) {
+      if (f.type.startsWith("image/")) {
+        const img = await extractImageFile(f);
+        if (img) processed.push(img);
+      } else if (f.type.startsWith("video/")) {
+        const vid = await extractVideoKeyframes(f);
+        if (vid) processed.push(vid);
+      }
+    }
+    if (processed.length > 0) {
+      setMediaAttachments((prev) => [...prev, ...processed].slice(0, 8));
+    }
+  };
+
+  const handleAttachFigma = () => {
+    const url = figmaUrlInput.trim();
+    if (!url) return;
+    try {
+      if (figmaTokenInput.trim()) {
+        localStorage.setItem("cauldron.figma_token", figmaTokenInput.trim());
+      }
+    } catch {
+      // Ignore storage error
+    }
+    setMediaAttachments((prev) => [
+      ...prev,
+      {
+        id: crypto.randomUUID(),
+        name: "Figma Design",
+        kind: "figma",
+        images: [],
+        note: `Figma URL: ${url}${figmaTokenInput.trim() ? ` (use fetch_figma_design with figma_token="${figmaTokenInput.trim()}")` : " (call fetch_figma_design to inspect key/node)"}`,
+      },
+    ]);
+    setFigmaUrlInput("");
+    setShowFigmaModal(false);
+    addToast({ type: "success", title: "Figma design attached to prompt" });
   };
 
   // Multi-file explorer & editor helpers (matching Code Studio)
@@ -542,37 +811,35 @@ export const FrontendStudioPage: React.FC = () => {
     }
 
     setTurns((prev) => [...prev, { id: crypto.randomUUID(), role: "user", text: trimmed }]);
-    if (!overridePrompt) setPrompt("");
+    if (!overridePrompt) {
+      setPrompt("");
+      autoFixAttemptsRef.current = 0;
+      lastAutoFixedErrRef.current = null;
+    }
 
     const reqId = ++generationIdRef.current;
     setGenerating(true);
+    setAgentTraces([]);
+    setPreviewError(null);
 
     try {
       const folder = selectedProject?.folder_path ?? "";
-      const treeSample = files
-        .filter((f) => !f.is_dir)
-        .slice(0, 70)
-        .map((f) => f.relative_path)
-        .join("\n");
+      const activeMedia = [...mediaAttachments];
+      const visionImages = activeMedia.flatMap((m) => m.images).slice(0, 6);
+      const mediaNotes = activeMedia.map((m) => m.note).filter(Boolean).join("\n");
+      if (!overridePrompt) setMediaAttachments([]);
 
       const contextCandidates = Array.from(
         new Set([
           ...contextFiles,
           ...(activeFilePath ? [activeFilePath] : []),
-          ...[
-            "package.json",
-            "requirements.txt",
-            "src/main.py",
-            "src/App.tsx",
-            "index.html",
-          ].filter((p) => files.some((f) => !f.is_dir && f.relative_path === p)),
         ]),
       );
 
-      const contextSnippets = folder
+      const fileContextText = folder
         ? (
             await Promise.all(
-              contextCandidates.slice(0, 8).map(async (rel) => {
+              contextCandidates.slice(0, 6).map(async (rel) => {
                 try {
                   const txt = await api.readProjectFile(folder, rel);
                   return `--- ${rel} ---\n${txt.slice(0, 2000)}`;
@@ -585,67 +852,75 @@ export const FrontendStudioPage: React.FC = () => {
             .filter(Boolean)
             .join("\n\n")
         : "";
+      const contextSnippets = [fileContextText, mediaNotes].filter(Boolean).join("\n\n");
 
       if (reqId !== generationIdRef.current) return;
 
-      const selectedTargetNote = selectedElement
-        ? `\nUser selected target element in live preview: <${selectedElement.tag}> (${selectedElement.selector}) with text "${selectedElement.text}". Prioritize updating this element.\n`
-        : "";
+      const wizardMemory = useAppStore
+        .getState()
+        .wizardSession.turns.slice(-6)
+        .map((t) => `[Blue Wizard] ${t.role === "user" ? "User" : "Assistant"}: ${t.text.slice(0, 350)}`);
+      const studioMemory = turns
+        .slice(-6)
+        .map((t) => `[Frontend] ${t.role === "user" ? "User" : "Assistant"}: ${t.text.slice(0, 400)}`);
+      const recentHistory = [...wizardMemory, ...studioMemory].join("\n");
 
-      const recentHistory = turns
-        .slice(-4)
-        .map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text.slice(0, 400)}`)
-        .join("\n");
-
-      const isMultiFileWorkspace = Boolean(folder) && files.some((f) => !f.is_dir);
-
-      const systemPrompt = `You are the Cauldron Frontend Studio Architect (motion-first multi-file UI engineer).
-Mode: ${agentMode === "planning" ? "Thoughtful visual architecture + complete responsive multi-file code" : "Fast direct multi-file frontend edit"}.
-Design & Engineering Rules:
-1. Build state-of-the-art, responsive UIs (Desktop, Laptop, Tablet, Mobile) with smooth CSS scroll-driven reveals, multi-layer parallax, animated SVG vector illustrations, and clean typography.
-2. Never use em dashes in copy or UI text.
-3. MULTI-FILE ARCHITECTURE: ${
-        isMultiFileWorkspace
-          ? "You are editing a multi-file workspace. Split components, styles, hooks, and pages into clean modular files (e.g., src/components/*.tsx, src/styles/*.css, src/App.tsx, index.html) matching the existing stack and manifests. Return every created or modified file in the \"files\" array."
-          : "Include a self-contained runnable \"index.html\" in \"files\" alongside modular CSS/JS/TS component files if appropriate."
-      }
-4. CRITICAL STYLING RULE: For standalone HTML previews, write complete self-contained inline <style> CSS so every element renders cleanly even offline.
-5. Do NOT break existing backend routes or unrelated files.
-Return ONLY valid JSON:
-{
-  "plan_summary": "concise summary of design & multi-file updates",
-  "steps": ["step 1", "step 2"],
-  "files": [
-    { "relative_path": "src/components/Hero.tsx", "action": "create", "content": "..." },
-    { "relative_path": "index.html", "action": "modify", "content": "complete html/css/js" }
-  ],
-  "run_command": "optional dev/test command"
-}`;
-
-      const userPrompt = `Project: ${selectedProject?.name || "Standalone Studio"}
-Workspace Files:
-${treeSample || "(none yet)"}
-${contextSnippets ? `\nProject Context & Backend Manifests:\n${contextSnippets}\n` : ""}
-Current Preview HTML (excerpt):
-${previewHtml.slice(0, 2200)}
-${selectedTargetNote}${recentHistory ? `\nRecent History:\n${recentHistory}\n` : ""}
-Request:
-${trimmed}`;
-
-      const aiResp = await api.runAiCompletion({
+      const agentRes = await runFrontendStudioAgentTurn({
         provider: activeModel.provider,
         model: activeModel.model,
-        base_url: activeModel.baseUrl,
-        system_prompt: systemPrompt,
-        user_prompt: userPrompt,
-        temperature: 0.25,
-        json_mode: true,
+        baseUrl: activeModel.baseUrl,
+        fallbackModels: availableModels.filter((m) => m.id !== activeModel.id),
+        userPrompt: trimmed,
+        mode: agentMode,
+        targetFramework,
+        maxSteps: 24,
+        projectName: selectedProject?.name,
+        folderPath: folder,
+        previewHtml,
+        selectedElement,
+        contextSnippets,
+        recentHistory,
+        images: visionImages.length > 0 ? visionImages : undefined,
+        shouldAbort: () => reqId !== generationIdRef.current,
+        onTrace: (tr) => {
+          if (reqId === generationIdRef.current) {
+            setAgentTraces((prev) => [...prev, tr]);
+          }
+        },
+        onModelFallback: (nextModel) => {
+          if (nextModel.id && nextModel.id !== "primary") {
+            setSelectedModelId(nextModel.id);
+          }
+          addToast({
+            type: "warning",
+            title: "Switched fallback model",
+            description: `Continuing with ${nextModel.label}`,
+          });
+        },
+        onPreviewHtml: (html) => {
+          setPreviewHtml(html);
+          setPreviewSource("sandbox");
+          setIframeKey((k) => k + 1);
+        },
+        onWorkspaceUpdated: loadWorkspacePreview,
       });
 
       if (reqId !== generationIdRef.current) return;
 
-      const parsed = parseCodeStudioAiResponse(aiResp.content);
+      const parsed = agentRes.plan;
       setLatestPlan(parsed);
+
+      if (parsed.files.length > 0) {
+        setWorkspaceSourceMap((prev) => {
+          const next = { ...prev };
+          for (const f of parsed.files) {
+            if (/\.(tsx|ts|jsx|js|css|html)$/i.test(f.relative_path)) {
+              next[f.relative_path.replace(/\\/g, "/").replace(/^\/+/, "")] = f.content;
+            }
+          }
+          return next;
+        });
+      }
 
       if (folder && autoApplyFiles && parsed.files.length > 0) {
         await api.writeProjectFilesBatch(
@@ -670,8 +945,11 @@ ${trimmed}`;
       }
 
       const htmlFile = parsed.files.find((f) => f.relative_path.toLowerCase().endsWith(".html"));
+      const hasReactCode = parsed.files.some((f) => /\.(tsx|jsx)$/i.test(f.relative_path));
       if (htmlFile) {
         setPreviewHtml(htmlFile.content);
+      }
+      if (htmlFile || hasReactCode) {
         setPreviewSource("sandbox");
         setViewMode("preview");
         setIframeKey((k) => k + 1);
@@ -699,6 +977,8 @@ ${trimmed}`;
           role: "assistant",
           text: `Error: ${String(err)}`,
           modelLabel: activeModel.label,
+          isError: true,
+          retryPrompt: trimmed,
         },
       ]);
       addToast({ type: "error", title: "Frontend generation failed", description: String(err) });
@@ -706,6 +986,106 @@ ${trimmed}`;
       if (reqId === generationIdRef.current) {
         setGenerating(false);
       }
+    }
+  };
+
+  // Automatically loop up to 4 times when Live Sandbox reports a compile/module/runtime error after generation
+  useEffect(() => {
+    if (
+      !previewError ||
+      generating ||
+      turns.length === 0 ||
+      !selectedProject?.folder_path ||
+      !activeModel ||
+      autoFixAttemptsRef.current >= 4 ||
+      previewError === lastAutoFixedErrRef.current
+    ) {
+      return;
+    }
+    autoFixAttemptsRef.current += 1;
+    lastAutoFixedErrRef.current = previewError;
+    const errText = previewError;
+    const timer = setTimeout(() => {
+      void handleGenerate(
+        `Auto-heal preview error (attempt ${autoFixAttemptsRef.current}/4): Fix this live preview compile/module/runtime error in the workspace files (and guard any optional .toLocaleString(), .toFixed(), .map(), or nested property accesses with ?? fallbacks) and re-verify:\n${errText.slice(0, 1400)}`,
+      );
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [previewError, generating, turns.length, selectedProject?.folder_path, activeModel]);
+
+  const activeTermCwd = termCwd || selectedProject?.folder_path || "";
+
+  useEffect(() => {
+    setTermCwd(selectedProject?.folder_path || "");
+    setTermEntries([]);
+  }, [selectedProject?.id, selectedProject?.folder_path]);
+
+  useEffect(() => {
+    termEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [termEntries, showBottomTerminal]);
+
+  const handleRunBottomTerminal = async (overrideCmd?: string) => {
+    const cmdToRun = (overrideCmd ?? termInput).trim();
+    if (!activeTermCwd || !cmdToRun) return;
+    if (!overrideCmd) setTermInput("");
+    setShowBottomTerminal(true);
+    setBottomTab("terminal");
+    setTermHistory((prev) => [cmdToRun, ...prev.filter((x) => x !== cmdToRun)].slice(0, 50));
+    setTermHistIdx(-1);
+
+    if (cmdToRun === "clear" || cmdToRun === "cls") {
+      setTermEntries([]);
+      setTimeout(() => termInputRef.current?.focus(), 20);
+      return;
+    }
+
+    if (/^cd\s+/i.test(cmdToRun)) {
+      const target = cmdToRun.replace(/^cd\s+/i, "").trim().replace(/^["']|["']$/g, "");
+      const sep = activeTermCwd.includes("\\") ? "\\" : "/";
+      let nextCwd = activeTermCwd;
+      if (target === "..") {
+        const parts = activeTermCwd.split(/[/\\]+/).filter(Boolean);
+        if (parts.length > 1) {
+          parts.pop();
+          nextCwd = (activeTermCwd.startsWith("/") ? "/" : "") + parts.join(sep);
+        }
+      } else if (/^[a-zA-Z]:[/\\]/.test(target) || target.startsWith("/")) {
+        nextCwd = target;
+      } else {
+        nextCwd = `${activeTermCwd.replace(/[/\\]+$/, "")}${sep}${target}`;
+      }
+      setTermCwd(nextCwd);
+      setTermEntries((prev) => [...prev, { id: crypto.randomUUID(), cwd: activeTermCwd, cmd: cmdToRun, ok: true, text: "" }]);
+      setTimeout(() => termInputRef.current?.focus(), 20);
+      return;
+    }
+
+    setRunningTermCmd(true);
+    try {
+      const res = await api.runUserTerminalCommand(termShell, activeTermCwd, cmdToRun);
+      const output = (res.stdout || res.stderr || "").trimEnd();
+      setTermEntries((prev) => [
+        ...prev,
+        {
+          id: crypto.randomUUID(),
+          cwd: activeTermCwd,
+          cmd: cmdToRun,
+          ok: res.success,
+          text: output || (res.success ? "" : `Exited with code ${res.exit_code}`),
+          durationMs: res.duration_ms,
+        },
+      ]);
+      if (res.success) {
+        void loadWorkspacePreview();
+      }
+    } catch (err) {
+      setTermEntries((prev) => [
+        ...prev,
+        { id: crypto.randomUUID(), cwd: activeTermCwd, cmd: cmdToRun, ok: false, text: String(err) },
+      ]);
+    } finally {
+      setRunningTermCmd(false);
+      setTimeout(() => termInputRef.current?.focus(), 20);
     }
   };
 
@@ -727,6 +1107,18 @@ ${trimmed}`;
                 {p.name}
               </option>
             ))}
+          </Select>
+
+          <Select
+            className="h-7 text-[11px] w-36"
+            value={targetFramework}
+            onChange={(e) => setTargetFramework(e.target.value as FrontendTargetFramework)}
+            title="Target Frontend Framework"
+          >
+            <option value="react_ts">React / TypeScript</option>
+            <option value="nextjs">Next.js (App Router)</option>
+            <option value="react_native">React Native (Expo)</option>
+            <option value="flutter">Flutter (Dart)</option>
           </Select>
 
           <div className="hidden md:flex items-center gap-1 bg-[var(--bg)] p-0.5 rounded border border-[var(--border)]">
@@ -884,95 +1276,160 @@ ${trimmed}`;
             </div>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3 space-y-2.5">
+          <div className="flex-1 overflow-y-auto p-3 space-y-3">
             {turns.length === 0 && (
-              <div className="space-y-2.5">
-                <p className="text-[11px] text-[var(--text-muted)] text-justify leading-relaxed">
-                  Prompt the agent to design parallax scroll sections, animated SVG illustrations, responsive layouts,
-                  and backend-connected components.
+              <div className="py-6 px-2 text-center space-y-1.5">
+                <img src="/blue-wizard-logo.png" alt="Blue Wizard" className="w-7 h-7 mx-auto object-contain opacity-85" />
+                <div className="text-xs font-medium text-[var(--text)]">Blue Wizard · Frontend</div>
+                <p className="text-[11px] text-[var(--text-muted)] leading-relaxed">
+                  Shared project memory with Blue Wizard. Ask to build, edit, or connect UI components, paste screenshots, or attach Figma.
                 </p>
-                <div className="space-y-1.5">
-                  {FRONTEND_DESIGN_PATTERNS.map((pat) => (
-                    <button
-                      key={pat.id}
-                      type="button"
-                      onClick={() => setPrompt(pat.prompt)}
-                      className="w-full text-left p-2 rounded-lg bg-[var(--bg)] border border-[var(--border)] hover:border-[var(--primary)] cursor-pointer space-y-0.5"
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-semibold text-[var(--text)]">{pat.title}</span>
-                        <Badge variant="info">{pat.tag}</Badge>
-                      </div>
-                      <p className="text-[10px] text-[var(--text-muted)] leading-snug">{pat.description}</p>
-                    </button>
-                  ))}
-                </div>
               </div>
             )}
 
-            {turns.map((turn) => (
-              <div
-                key={turn.id}
-                className={`p-2.5 rounded-lg border space-y-1.5 min-w-0 ${
-                  turn.role === "user"
-                    ? "bg-[var(--accent)]/60 border-[var(--primary)]/30 ml-3"
-                    : "bg-[var(--bg)] border-[var(--border)] mr-1"
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)]">
-                  <span className="flex items-center gap-1 font-semibold text-[var(--text)]">
-                    {turn.role === "user" ? (
-                      <User className="w-3 h-3" />
-                    ) : (
-                      <Bot className="w-3 h-3 text-[var(--primary)]" />
-                    )}
-                    {turn.role === "user" ? "You" : turn.modelLabel ?? "Agent"}
-                  </span>
-                  {turn.plan && turn.plan.files.length > 0 && (
-                    <Badge variant="success">{turn.plan.files.length} files</Badge>
+            {turns.map((turn, turnIdx) =>
+              turn.role === "user" ? (
+                <div key={turn.id} className="group flex flex-col items-end gap-1">
+                  <div className="max-w-[88%] rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 py-2 text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                    {turn.text}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard.writeText(turn.text);
+                      addToast({ type: "success", title: "Copied message" });
+                    }}
+                    className="opacity-0 group-hover:opacity-100 transition-opacity text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] p-0.5 cursor-pointer"
+                    title="Copy prompt"
+                  >
+                    <Copy className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <div key={turn.id} className="group space-y-2 border-b border-[var(--border)]/60 pb-3 min-w-0">
+                  <div className="flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+                    <span className="font-semibold text-[var(--text)] flex items-center gap-1.5">
+                      <img src="/blue-wizard-logo.png" alt="BW" className="w-3.5 h-3.5 object-contain" />
+                      Blue Wizard
+                      {turn.modelLabel ? (
+                        <span className="font-normal text-[10px] text-[var(--text-muted)]">· {turn.modelLabel}</span>
+                      ) : null}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {turn.plan && turn.plan.files.length > 0 && (
+                        <Badge variant="success">{turn.plan.files.length} files</Badge>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(turn.text);
+                          addToast({ type: "success", title: "Copied response" });
+                        }}
+                        className="opacity-0 group-hover:opacity-100 transition-opacity text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] p-0.5 cursor-pointer"
+                        title="Copy response"
+                      >
+                        <Copy className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                  <WizardRichMessage text={turn.text} workspaceFolder={selectedProject?.folder_path} />
+                  {turn.plan && turn.plan.steps.length > 0 && (
+                    <ul className="list-disc pl-4 space-y-0.5 text-[10px] text-[var(--text-muted)]">
+                      {turn.plan.steps.map((s, idx) => (
+                        <li key={idx}>{s}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {turn.plan && turn.plan.files.length > 0 && selectedProject?.folder_path && (
+                    <div className="pt-1.5 flex items-center gap-1.5">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        disabled={applying}
+                        onClick={() => handleApplyFiles(turn.plan!.files)}
+                      >
+                        {applying ? <Loader2 className="w-3 h-3 animate-spin" /> : <FolderPlus className="w-3 h-3" />}
+                        Save to Project
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => {
+                          setLatestPlan(turn.plan!);
+                          setViewMode("code");
+                        }}
+                      >
+                        <Code2 className="w-3 h-3" />
+                        View Code
+                      </Button>
+                    </div>
+                  )}
+                  {(turn.isError || turn.text.startsWith("Error:")) && (
+                    <div className="pt-1 flex items-center gap-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={generating}
+                        onClick={() => {
+                          const fallbackPrompt =
+                            turn.retryPrompt ??
+                            turns
+                              .slice(0, turnIdx)
+                              .reverse()
+                              .find((t) => t.role === "user")?.text;
+                          if (fallbackPrompt) {
+                            void handleGenerate(fallbackPrompt);
+                          }
+                        }}
+                      >
+                        <RefreshCw className="w-3 h-3" />
+                        Retry
+                      </Button>
+                    </div>
                   )}
                 </div>
-                <div className="text-[11px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-justify">
-                  {turn.text}
-                </div>
-                {turn.plan && turn.plan.steps.length > 0 && (
-                  <ul className="list-disc pl-4 space-y-0.5 text-[10px] text-[var(--text-muted)] text-justify">
-                    {turn.plan.steps.map((s, idx) => (
-                      <li key={idx}>{s}</li>
+              ),
+            )}
+
+            {agentTraces.length > 0 && (
+              <div className="rounded-lg bg-[var(--bg)] border border-[var(--border)] p-2 space-y-1">
+                <button
+                  type="button"
+                  onClick={() => setShowTraces((v) => !v)}
+                  className="w-full flex items-center justify-between text-[10px] font-semibold text-[var(--text-muted)] cursor-pointer"
+                >
+                  <span>Agent Activity ({agentTraces.length} steps)</span>
+                  <span>{showTraces ? "Hide" : "Show"}</span>
+                </button>
+                {showTraces && (
+                  <div className="max-h-36 overflow-y-auto space-y-1 pt-1 border-t border-[var(--border)]/60">
+                    {agentTraces.map((tr) => (
+                      <div key={tr.id} className="text-[10px] font-mono leading-snug flex items-start gap-1.5">
+                        <span
+                          className={
+                            tr.kind === "error"
+                              ? "text-rose-400"
+                              : tr.kind === "tool_result"
+                                ? "text-emerald-400"
+                                : "text-sky-400"
+                          }
+                        >
+                          {tr.kind === "tool_call" ? ">" : tr.kind === "tool_result" ? "✓" : "!"}
+                        </span>
+                        <span className="text-[var(--text)] truncate" title={tr.detail || tr.message}>
+                          {tr.message}
+                        </span>
+                      </div>
                     ))}
-                  </ul>
-                )}
-                {turn.plan && turn.plan.files.length > 0 && selectedProject?.folder_path && (
-                  <div className="pt-1.5 flex items-center gap-1.5 border-t border-[var(--border)]">
-                    <Button
-                      size="sm"
-                      variant="primary"
-                      disabled={applying}
-                      onClick={() => handleApplyFiles(turn.plan!.files)}
-                    >
-                      {applying ? <Loader2 className="w-3 h-3 animate-spin" /> : <FolderPlus className="w-3 h-3" />}
-                      Save to Project
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setLatestPlan(turn.plan!);
-                        setViewMode("code");
-                      }}
-                    >
-                      <Code2 className="w-3 h-3" />
-                      View Code
-                    </Button>
                   </div>
                 )}
               </div>
-            ))}
+            )}
 
             {generating && (
               <div className="p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--primary)]/30 flex items-center gap-2 text-[11px]">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--primary)] shrink-0" />
-                <span className="text-[var(--text-muted)]">Designing motion, layout &amp; live preview...</span>
+                <span className="text-[var(--text-muted)]">Running workspace, sandbox &amp; UI tool loop...</span>
               </div>
             )}
             <div ref={chatEndRef} />
@@ -1038,12 +1495,34 @@ ${trimmed}`;
                   <button
                     type="button"
                     onClick={() => setSelectedElement(null)}
-                    className="ml-0.5 hover:text-white cursor-pointer"
+                    className="ml-0.5 hover:text-[var(--text)] cursor-pointer"
                   >
                     ×
                   </button>
                 </span>
               )}
+              {mediaAttachments.map((att) => (
+                <span
+                  key={att.id}
+                  className="px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/35 text-sky-300 flex items-center gap-1"
+                >
+                  {att.previewUrl ? (
+                    <img src={att.previewUrl} alt={att.name} className="w-3.5 h-3.5 rounded object-cover" />
+                  ) : att.kind === "figma" ? (
+                    <Figma className="w-3 h-3" />
+                  ) : (
+                    <Film className="w-3 h-3" />
+                  )}
+                  <span className="max-w-[90px] truncate">{att.name}</span>
+                  <button
+                    type="button"
+                    onClick={() => setMediaAttachments((prev) => prev.filter((x) => x.id !== att.id))}
+                    className="ml-0.5 hover:text-[var(--text)] cursor-pointer"
+                  >
+                    ×
+                  </button>
+                </span>
+              ))}
               {contextFiles.map((cf) => (
                 <span
                   key={cf}
@@ -1053,28 +1532,100 @@ ${trimmed}`;
                   <button
                     type="button"
                     onClick={() => setContextFiles((prev) => prev.filter((x) => x !== cf))}
-                    className="ml-0.5 hover:text-white cursor-pointer"
+                    className="ml-0.5 hover:text-[var(--text)] cursor-pointer"
                   >
                     ×
                   </button>
                 </span>
               ))}
             </div>
+            <input
+              ref={mediaInputRef}
+              type="file"
+              accept="image/*"
+              multiple
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handleInspirationFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/*"
+              className="hidden"
+              onChange={(e) => {
+                if (e.target.files) void handleInspirationFiles(e.target.files);
+                e.target.value = "";
+              }}
+            />
             <textarea
               rows={3}
               value={prompt}
               onChange={(e) => handlePromptChange(e.target.value)}
+              onPaste={(e) => {
+                const items = Array.from(e.clipboardData?.files ?? []);
+                if (items.length > 0) {
+                  void handleInspirationFiles(items);
+                }
+              }}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.shiftKey) {
                   e.preventDefault();
                   handleGenerate();
                 }
               }}
-              placeholder="Describe the UI, type @file to reference, or drop a file here... (Enter to build)"
+              placeholder="Describe the UI, paste screenshots, type @file, or drop a file... (Enter to build)"
               className="w-full p-2 rounded bg-[var(--surface)] border border-[var(--border)] text-xs text-[var(--text)] focus:outline-none focus:border-[var(--primary)] resize-none"
             />
             <div className="flex items-center justify-between gap-1.5">
-              <div className="flex items-center gap-1.5 min-w-0 flex-1">
+              <div className="relative flex items-center gap-1.5 min-w-0 flex-1">
+                <button
+                  type="button"
+                  onClick={() => setShowPlusMenu((v) => !v)}
+                  className="h-7 w-7 shrink-0 rounded border border-[var(--border)] bg-[var(--surface)] hover:border-[var(--primary)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                  title="Attach screenshots, screen recordings, or Figma"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                </button>
+                {showPlusMenu && (
+                  <div className="absolute left-0 bottom-full mb-1.5 z-40 w-56 rounded-xl border border-[var(--border)] bg-[var(--surface)] shadow-2xl p-1.5 space-y-0.5 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlusMenu(false);
+                        mediaInputRef.current?.click();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--accent)] text-[var(--text)] cursor-pointer"
+                    >
+                      <ImageIcon className="w-3.5 h-3.5 text-sky-400" />
+                      <span>Upload Screenshots (Multi)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlusMenu(false);
+                        videoInputRef.current?.click();
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--accent)] text-[var(--text)] cursor-pointer"
+                    >
+                      <Film className="w-3.5 h-3.5 text-purple-400" />
+                      <span>Screen Recording (Video)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowPlusMenu(false);
+                        setShowFigmaModal(true);
+                      }}
+                      className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-lg hover:bg-[var(--accent)] text-[var(--text)] cursor-pointer"
+                    >
+                      <Figma className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>Connect Figma File / Frame</span>
+                    </button>
+                  </div>
+                )}
                 <Select
                   className="h-7 text-[11px] flex-1"
                   value={activeModel?.id ?? ""}
@@ -1137,9 +1688,29 @@ ${trimmed}`;
               )}
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
+              {previewError && (
+                <button
+                  type="button"
+                  disabled={generating}
+                  onClick={() => {
+                    const errText = previewError;
+                    setPreviewError(null);
+                    void handleGenerate(
+                      `Fix this live preview compile/runtime error in the workspace files and re-verify:\n${errText.slice(0, 1200)}`,
+                    );
+                  }}
+                  className="px-2 py-0.5 rounded border border-rose-500/40 bg-rose-500/15 text-[10px] font-medium text-rose-500 dark:text-rose-300 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50"
+                  title="Send preview error to Frontend Architect Agent to debug and fix automatically"
+                >
+                  Auto-Fix Preview Error
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setIframeKey((k) => k + 1)}
+                onClick={() => {
+                  setPreviewError(null);
+                  setIframeKey((k) => k + 1);
+                }}
                 className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
                 title="Reload Preview"
               >
@@ -1306,7 +1877,7 @@ ${trimmed}`;
                                       e.stopPropagation();
                                       startCreateEntry("file", node.path);
                                     }}
-                                    className="p-0.5 text-[var(--text-muted)] hover:text-white"
+                                    className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text)]"
                                     title="New file here"
                                   >
                                     <FilePlus className="w-3 h-3" />
@@ -1386,7 +1957,7 @@ ${trimmed}`;
                                     setRenamingPath(node.path);
                                     setRenamingValue(node.name);
                                   }}
-                                  className="p-0.5 text-[var(--text-muted)] hover:text-white"
+                                  className="p-0.5 text-[var(--text-muted)] hover:text-[var(--text)]"
                                   title="Rename"
                                 >
                                   <Pencil className="w-3 h-3" />
@@ -1572,35 +2143,393 @@ ${trimmed}`;
               </div>
             </div>
           )}
+
+          {/* Bolt / Lovable-style Bottom Terminal & Console Drawer */}
+          <div className="shrink-0 border-t border-[var(--border)] bg-[var(--surface)] flex flex-col">
+            <div className="flex items-center justify-between gap-2 px-3 py-1 bg-[var(--surface-elevated)] border-b border-[var(--border)]">
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bottomTab === "terminal" && showBottomTerminal) {
+                      setShowBottomTerminal(false);
+                    } else {
+                      setBottomTab("terminal");
+                      setShowBottomTerminal(true);
+                      setTimeout(() => termInputRef.current?.focus(), 30);
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showBottomTerminal && bottomTab === "terminal"
+                      ? "bg-[var(--primary)]/15 text-[var(--text)] border border-[var(--primary)]/35"
+                      : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  <Terminal className="w-3.5 h-3.5 text-[#2DD4BF]" />
+                  <span>Terminal</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bottomTab === "console" && showBottomTerminal) {
+                      setShowBottomTerminal(false);
+                    } else {
+                      setBottomTab("console");
+                      setShowBottomTerminal(true);
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded text-[11px] font-medium flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    showBottomTerminal && bottomTab === "console"
+                      ? "bg-[var(--primary)]/15 text-[var(--text)] border border-[var(--primary)]/35"
+                      : "text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  <span>Console</span>
+                  {previewError && (
+                    <span className="px-1 py-0 rounded bg-rose-500/20 text-rose-500 dark:text-rose-300 text-[9px] font-semibold">
+                      1
+                    </span>
+                  )}
+                </button>
+                {activeTermCwd && (
+                  <span className="hidden md:inline-block text-[10px] font-mono text-[var(--text-muted)] truncate max-w-[260px] ml-1">
+                    {activeTermCwd.split(/[\\/]/).filter(Boolean).pop()}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {selectedProject?.folder_path && (
+                  <>
+                    <button
+                      type="button"
+                      disabled={runningTermCmd}
+                      onClick={() => void handleRunBottomTerminal("npm install")}
+                      className="hidden sm:inline-flex px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[10px] font-mono text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer disabled:opacity-50"
+                      title="Install dependencies"
+                    >
+                      npm i
+                    </button>
+                    <button
+                      type="button"
+                      disabled={runningTermCmd}
+                      onClick={() => void handleRunBottomTerminal("npx tsc --noEmit")}
+                      className="hidden sm:inline-flex px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[10px] font-mono text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer disabled:opacity-50"
+                      title="Run TypeScript typecheck"
+                    >
+                      tsc
+                    </button>
+                    <button
+                      type="button"
+                      disabled={runningTermCmd}
+                      onClick={() => void handleRunBottomTerminal("npm run build")}
+                      className="hidden sm:inline-flex px-1.5 py-0.5 rounded border border-[var(--border)] bg-[var(--bg)] text-[10px] font-mono text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer disabled:opacity-50"
+                      title="Build workspace"
+                    >
+                      build
+                    </button>
+                  </>
+                )}
+                <Select
+                  className="h-5 text-[10px] w-24"
+                  value={termShell}
+                  onChange={(e) => setTermShell(e.target.value as "powershell" | "cmd" | "gitbash")}
+                >
+                  <option value="powershell">PowerShell</option>
+                  <option value="cmd">CMD</option>
+                  <option value="gitbash">Git Bash</option>
+                </Select>
+                <button
+                  type="button"
+                  onClick={() => setTermEntries([])}
+                  className="px-1.5 py-0.5 rounded text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                  title="Clear terminal"
+                >
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowBottomTerminal((v) => !v)}
+                  className="p-0.5 rounded text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                  title={showBottomTerminal ? "Collapse terminal" : "Expand terminal"}
+                >
+                  {showBottomTerminal ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronUp className="w-3.5 h-3.5" />}
+                </button>
+              </div>
+            </div>
+
+            {showBottomTerminal && bottomTab === "terminal" && (
+              <div
+                onClick={() => termInputRef.current?.focus()}
+                className="h-44 overflow-y-auto px-3 py-2 bg-[var(--bg)] font-mono text-[11px] leading-5 space-y-1.5 cursor-text"
+              >
+                {termEntries.length === 0 && !runningTermCmd && (
+                  <div className="text-[var(--text-muted)] text-[11px]">
+                    {activeTermCwd
+                      ? `Integrated terminal ready in ${activeTermCwd}. Type a command and press Enter.`
+                      : "Select a project with a local folder to run commands."}
+                  </div>
+                )}
+                {termEntries.map((entry) => (
+                  <div key={entry.id} className="space-y-0.5">
+                    <div className="flex items-center gap-1.5 text-[11px]">
+                      <span className="text-teal-600 dark:text-[#2DD4BF]">
+                        {entry.cwd.split(/[\\/]/).filter(Boolean).pop() || "workspace"} $
+                      </span>
+                      <span className="text-[var(--text)] font-medium">{entry.cmd}</span>
+                      {entry.durationMs !== undefined && (
+                        <span className="text-[10px] text-[var(--text-muted)] ml-auto">{entry.durationMs}ms</span>
+                      )}
+                    </div>
+                    {entry.text && (
+                      <pre
+                        className={`whitespace-pre-wrap break-words text-[11px] leading-4 ${
+                          entry.ok ? "text-[var(--text)] opacity-85" : "text-rose-600 dark:text-rose-400"
+                        }`}
+                      >
+                        {entry.text}
+                      </pre>
+                    )}
+                  </div>
+                ))}
+
+                {runningTermCmd ? (
+                  <div className="flex items-center gap-2 text-[var(--text)]">
+                    <span className="text-teal-600 dark:text-[#2DD4BF]">
+                      {activeTermCwd.split(/[\\/]/).filter(Boolean).pop() || "workspace"} $
+                    </span>
+                    <Loader2 className="w-3 h-3 animate-spin text-[var(--primary)]" />
+                    <span className="text-[var(--text-muted)] text-[11px]">running...</span>
+                    <button
+                      type="button"
+                      onClick={() => setRunningTermCmd(false)}
+                      className="ml-2 px-1.5 py-0.5 rounded border border-[var(--border)] text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex items-center min-w-0">
+                    <span className="text-teal-600 dark:text-[#2DD4BF] shrink-0 select-none mr-1.5">
+                      {activeTermCwd.split(/[\\/]/).filter(Boolean).pop() || "workspace"} $
+                    </span>
+                    <input
+                      ref={termInputRef}
+                      value={termInput}
+                      onChange={(e) => setTermInput(e.target.value)}
+                      disabled={!activeTermCwd}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          void handleRunBottomTerminal();
+                        } else if (e.key === "ArrowUp") {
+                          e.preventDefault();
+                          if (termHistory.length > 0) {
+                            const nextIdx = Math.min(termHistory.length - 1, termHistIdx + 1);
+                            setTermHistIdx(nextIdx);
+                            setTermInput(termHistory[nextIdx]);
+                          }
+                        } else if (e.key === "ArrowDown") {
+                          e.preventDefault();
+                          if (termHistIdx > 0) {
+                            const nextIdx = termHistIdx - 1;
+                            setTermHistIdx(nextIdx);
+                            setTermInput(termHistory[nextIdx]);
+                          } else {
+                            setTermHistIdx(-1);
+                            setTermInput("");
+                          }
+                        }
+                      }}
+                      placeholder={activeTermCwd ? "npm install, npx tsc --noEmit, ls..." : "No project folder"}
+                      className="flex-1 bg-transparent text-[var(--text)] outline-none border-none text-[11px] font-mono placeholder:text-[var(--text-muted)]"
+                    />
+                  </div>
+                )}
+                <div ref={termEndRef} />
+              </div>
+            )}
+
+            {showBottomTerminal && bottomTab === "console" && (
+              <div className="h-44 overflow-y-auto px-3 py-2 bg-[var(--bg)] font-mono text-[11px] space-y-2">
+                {previewError ? (
+                  <div className="p-2 rounded border border-rose-500/40 bg-rose-500/10 text-rose-500 dark:text-rose-300 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold">Live Sandbox Error</span>
+                      <button
+                        type="button"
+                        disabled={generating}
+                        onClick={() => {
+                          const errText = previewError;
+                          void handleGenerate(
+                            `Fix this live preview compile/runtime error in the workspace files and re-verify:\n${errText.slice(0, 1400)}`,
+                          );
+                        }}
+                        className="px-2 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/40 text-[10px] cursor-pointer"
+                      >
+                        Fix with Agent
+                      </button>
+                    </div>
+                    <pre className="whitespace-pre-wrap break-words text-[11px] leading-4">{previewError}</pre>
+                  </div>
+                ) : (
+                  <div className="text-emerald-600 dark:text-emerald-400">
+                    Preview console clean. No compile or runtime errors reported.
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {standaloneModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex flex-col">
-          <div className="h-11 px-4 border-b border-[var(--border)] bg-[var(--surface)] flex items-center justify-between">
-            <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
-              <Maximize2 className="w-3.5 h-3.5 text-[var(--primary)]" />
-              <span>Standalone Preview</span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setStandaloneModalOpen(false)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-[var(--border)] text-xs text-[var(--text)] hover:bg-[var(--bg)] cursor-pointer"
+      {standaloneModalOpen && (() => {
+        const isPhone = deviceId === "phone";
+        const isTablet = deviceId === "tablet";
+        const cutoutW = isPhone
+          ? rotated
+            ? "min(700px, 86vw)"
+            : "348px"
+          : isTablet
+            ? rotated
+              ? "min(780px, 88vw)"
+              : "560px"
+            : "min(860px, 82vw)";
+        const cutoutH = isPhone
+          ? rotated
+            ? "348px"
+            : "min(710px, 84vh)"
+          : isTablet
+            ? rotated
+              ? "540px"
+              : "min(740px, 85vh)"
+            : "min(580px, 78vh)";
+
+        return (
+          <div
+            style={{ left: `${cutoutPos.x}px`, top: `${cutoutPos.y}px`, width: cutoutW, height: cutoutH }}
+            className={`fixed z-50 flex flex-col shadow-[0_24px_70px_rgba(0,0,0,0.6)] border-2 border-[#323246] bg-[#12121a] overflow-hidden select-none ${
+              isPhone ? "rounded-[42px] p-2.5" : isTablet ? "rounded-[24px] p-3" : "rounded-xl"
+            }`}
+          >
+            {/* Draggable Handle Bar */}
+            <div
+              onPointerDown={handleDragCutoutStart}
+              className={`flex items-center justify-between gap-2 px-3 py-1.5 cursor-grab active:cursor-grabbing shrink-0 ${
+                isPhone || isTablet
+                  ? "text-[10px] text-zinc-300"
+                  : "bg-[var(--surface)] border-b border-[var(--border)] text-xs text-[var(--text)]"
+              }`}
             >
-              <X className="w-3.5 h-3.5" /> Close
-            </button>
+              <div className="flex items-center gap-1.5 font-medium">
+                <GripHorizontal className="w-3.5 h-3.5 opacity-70" />
+                <span>{isPhone ? "Phone Cutout" : isTablet ? "Tablet Cutout" : "Web Cutout"}</span>
+              </div>
+              {isPhone && (
+                <div className="h-3.5 w-20 rounded-full bg-black border border-zinc-800" />
+              )}
+              <div className="flex items-center gap-1">
+                {(isPhone || isTablet) && (
+                  <button
+                    type="button"
+                    onClick={() => setRotated((r) => !r)}
+                    className="p-1 rounded hover:bg-white/10 cursor-pointer"
+                    title="Rotate device"
+                  >
+                    <RotateCw className="w-3 h-3" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void handleOpenNativeWindow()}
+                  className="p-1 rounded hover:bg-white/10 cursor-pointer"
+                  title="Open in separate OS window"
+                >
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setStandaloneModalOpen(false)}
+                  className="p-1 rounded hover:bg-rose-500/20 hover:text-rose-400 cursor-pointer"
+                  title="Close cutout"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Live App Screen (direct iframe, no nested srcDoc) */}
+            <div
+              className={`flex-1 min-h-0 bg-white overflow-hidden ${
+                isPhone ? "rounded-[32px]" : isTablet ? "rounded-[14px]" : ""
+              }`}
+            >
+              {previewSource === "localhost" ? (
+                <iframe
+                  key={`cutout-url-${iframeKey}-${localhostUrl}`}
+                  src={localhostUrl}
+                  title="Floating Device Preview"
+                  className="w-full h-full border-0 bg-white"
+                />
+              ) : (
+                <iframe
+                  key={`cutout-doc-${iframeKey}-${selectMode}`}
+                  srcDoc={renderedSrcDoc}
+                  sandbox="allow-scripts allow-forms allow-modals"
+                  title="Floating Device Preview"
+                  className="w-full h-full border-0 bg-white"
+                />
+              )}
+            </div>
           </div>
-          <div className="flex-1 bg-white">
-            {previewSource === "localhost" ? (
-              <iframe src={localhostUrl} title="Standalone Preview" className="w-full h-full border-0" />
-            ) : (
-              <iframe
-                srcDoc={renderedSrcDoc}
-                sandbox="allow-scripts allow-forms allow-modals"
-                title="Standalone Preview"
-                className="w-full h-full border-0"
-              />
-            )}
+        );
+      })()}
+
+      {showFigmaModal && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-3 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text)]">
+                <Figma className="w-4 h-4 text-emerald-400" />
+                <span>Connect Figma File / Frame</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFigmaModal(false)}
+                className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="space-y-2 text-xs">
+              <div>
+                <label className="block text-[11px] text-[var(--text-muted)] mb-1">Figma File or Frame URL</label>
+                <Input
+                  value={figmaUrlInput}
+                  onChange={(e) => setFigmaUrlInput(e.target.value)}
+                  placeholder="https://www.figma.com/design/abc123/App?node-id=1-2"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[var(--text-muted)] mb-1">
+                  Figma Personal Access Token (optional, saved locally)
+                </label>
+                <Input
+                  type="password"
+                  value={figmaTokenInput}
+                  onChange={(e) => setFigmaTokenInput(e.target.value)}
+                  placeholder="figd_..."
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <Button size="sm" variant="outline" onClick={() => setShowFigmaModal(false)}>
+                Cancel
+              </Button>
+              <Button size="sm" onClick={handleAttachFigma} disabled={!figmaUrlInput.trim()}>
+                Attach Figma Design
+              </Button>
+            </div>
           </div>
         </div>
       )}

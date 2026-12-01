@@ -25,6 +25,7 @@ const PROVIDER_DEFAULTS: Record<string, { model: string; baseUrl: string }> = {
   openai: { model: "gpt-6.2-sol", baseUrl: "https://api.openai.com/v1" },
   anthropic: { model: "claude-sonnet-5-5", baseUrl: "https://api.anthropic.com/v1" },
   gemini: { model: "gemini-3.5-flash-lite", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+  openrouter: { model: "openrouter/auto", baseUrl: "https://openrouter.ai/api/v1" },
   openai_compatible: { model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", baseUrl: "https://integrate.api.nvidia.com/v1" },
 };
 
@@ -58,7 +59,7 @@ export const SettingsPage: React.FC = () => {
   const [fetchingModels, setFetchingModels] = useState(false);
 
   const refreshAiInventoryAndUsage = async () => {
-    const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
+    const providers = ["openai", "anthropic", "gemini", "openrouter", "openai_compatible"] as const;
     try {
       const checks = await Promise.all(
         providers.map(async (p) => ((await api.checkAiApiKey(p).catch(() => false)) ? p : null))
@@ -383,6 +384,7 @@ export const SettingsPage: React.FC = () => {
               <option value="openai">OpenAI</option>
               <option value="anthropic">Anthropic</option>
               <option value="gemini">Google Gemini</option>
+              <option value="openrouter">OpenRouter</option>
               <option value="openai_compatible">OpenAI-Compatible / Ollama</option>
             </Select>
           </div>

@@ -125,7 +125,14 @@ async fn call_openai_compatible(
     api_key: &str,
     req: &AiCompletionRequest,
 ) -> Result<AiCompletionResponse, String> {
-    let base = req.base_url.trim_end_matches('/');
+    let raw_base = req.base_url.trim().trim_end_matches('/');
+    let base = if raw_base.is_empty() && req.provider == "openrouter" {
+        "https://openrouter.ai/api/v1"
+    } else if raw_base.is_empty() {
+        "https://api.openai.com/v1"
+    } else {
+        raw_base
+    };
     let url = format!("{base}/chat/completions");
 
     let user_content: serde_json::Value = match &req.images {
@@ -407,7 +414,9 @@ pub async fn list_models_for_provider(provider: &str, base_url: &str) -> Result<
             Ok(out)
         }
         _ => {
-            let base = if base_url.trim().is_empty() {
+            let base = if base_url.trim().is_empty() && provider == "openrouter" {
+                "https://openrouter.ai/api/v1"
+            } else if base_url.trim().is_empty() {
                 "https://api.openai.com/v1"
             } else {
                 base_url.trim_end_matches('/')

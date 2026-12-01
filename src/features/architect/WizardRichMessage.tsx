@@ -15,11 +15,14 @@ import {
   RefreshCw,
   Sparkles,
   Terminal,
+  Trash2,
 } from "lucide-react";
 import { api } from "@/services/api";
 import { highlightCodeTokens } from "@/services/coding/syntaxHighlight";
 import { useAppStore } from "@/stores/useAppStore";
 import {
+  deleteImageJob,
+  ensureImageJobsHydrated,
   getImageJob,
   retryImageJob,
   saveJobImageToProject,
@@ -516,6 +519,37 @@ function renderChartBlock(rawJson: string): React.ReactNode | null {
   }
 }
 
+function SafeExternalImage({ url, alt }: { url: string; alt: string }) {
+  const [failed, setFailed] = useState(false);
+
+  return (
+    <div className="border border-[var(--border)] bg-[var(--surface)] p-2 space-y-1.5 my-2 max-w-lg rounded-lg">
+      {!failed ? (
+        <img
+          src={url}
+          alt={alt || "Generated or stock asset"}
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="w-full max-h-64 object-cover border border-[var(--border)] rounded"
+        />
+      ) : (
+        <div className="px-3 py-4 rounded border border-dashed border-[var(--border)] bg-[var(--bg)] text-[11px] text-[var(--text-muted)] flex items-center justify-between gap-2">
+          <span className="truncate">Image host blocked preview ({alt || "External image"})</span>
+          <a href={url} target="_blank" rel="noreferrer" className="text-[#38BDF8] hover:underline shrink-0">
+            Open in Browser
+          </a>
+        </div>
+      )}
+      <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] px-1 gap-2">
+        <span className="truncate">{alt || url}</span>
+        <a href={url} target="_blank" rel="noreferrer" className="text-[#38BDF8] hover:underline shrink-0">
+          Open
+        </a>
+      </div>
+    </div>
+  );
+}
+
 function renderMarkdownSegment(segment: string): React.ReactNode {
   const lines = segment.split("\n");
   const blocks: React.ReactNode[] = [];
@@ -528,21 +562,7 @@ function renderMarkdownSegment(segment: string): React.ReactNode {
     const imgMatch = line.trim().match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
     if (imgMatch) {
       const [, alt, url] = imgMatch;
-      blocks.push(
-        <div key={`img_${i}`} className="border border-[var(--border)] bg-[var(--surface)] p-2 space-y-1.5 my-2 max-w-lg">
-          <img
-            src={url}
-            alt={alt || "Generated or stock asset"}
-            className="w-full max-h-64 object-cover border border-[var(--border)]"
-          />
-          <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)] px-1">
-            <span className="truncate">{alt || url}</span>
-            <a href={url} target="_blank" rel="noreferrer" className="text-[#38BDF8] hover:underline shrink-0">
-              Open
-            </a>
-          </div>
-        </div>
-      );
+      blocks.push(<SafeExternalImage key={`img_${i}`} url={url} alt={alt} />);
       i++;
       continue;
     }
@@ -733,6 +753,7 @@ function ImageJobCard({
 
   useEffect(() => {
     if (!jobId) return;
+    void ensureImageJobsHydrated().then(() => setJob(getImageJob(jobId)));
     setJob(getImageJob(jobId));
     return subscribeImageJobs(() => {
       setJob(getImageJob(jobId));
@@ -773,31 +794,31 @@ function ImageJobCard({
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-[#242432] bg-[#0D0D14] shadow-lg">
+    <div className="my-3 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-lg">
       {status === "queued" || status === "running" ? (
-        <div className="relative aspect-[4/3] w-full max-w-[440px] overflow-hidden bg-[#12121D]">
+        <div className="relative aspect-[4/3] w-full max-w-[440px] overflow-hidden bg-[var(--surface-elevated)]">
           <div
             className="absolute inset-0 animate-pulse"
             style={{
               background:
-                "radial-gradient(circle at 30% 30%, rgba(168, 85, 247, 0.28), transparent 55%), radial-gradient(circle at 75% 65%, rgba(56, 189, 248, 0.24), transparent 55%), linear-gradient(135deg, #12121d 0%, #1a1a2c 50%, #12121d 100%)",
+                "radial-gradient(circle at 30% 30%, rgba(168, 85, 247, 0.24), transparent 55%), radial-gradient(circle at 75% 65%, rgba(56, 189, 248, 0.22), transparent 55%)",
               filter: "blur(18px)",
               transform: "scale(1.12)",
             }}
           />
           <div className="relative z-10 flex h-full flex-col items-center justify-center gap-3 px-6 text-center backdrop-blur-md">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-black/35 shadow-inner">
-              <Loader2 className="h-5 w-5 animate-spin text-purple-300" />
+            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)]/80 shadow-inner">
+              <Loader2 className="h-5 w-5 animate-spin text-[var(--primary)]" />
             </div>
             <div className="space-y-1">
-              <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-white/90">
-                <Sparkles className="h-3.5 w-3.5 text-purple-300" />
+              <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-[var(--text)]">
+                <Sparkles className="h-3.5 w-3.5 text-[var(--primary)]" />
                 <span>{status === "queued" ? "Queued in image worker..." : "Generating image in background..."}</span>
               </div>
-              <p className="line-clamp-2 max-w-[320px] text-[11px] text-[#9A9AB2]">
+              <p className="line-clamp-2 max-w-[320px] text-[11px] text-[var(--text-muted)]">
                 {promptText}
               </p>
-              <p className="text-[10px] text-[#6D6D86]">
+              <p className="text-[10px] text-[var(--text-muted)] opacity-80">
                 You can keep chatting. You will get a notification when it finishes.
               </p>
             </div>
@@ -805,7 +826,7 @@ function ImageJobCard({
         </div>
       ) : status === "done" && job?.dataUrl ? (
         <div className="space-y-2 p-2.5">
-          <div className="overflow-hidden rounded-xl border border-[#222230] bg-[#08080D]">
+          <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg)]">
             <img
               src={job.dataUrl}
               alt={promptText}
@@ -813,13 +834,13 @@ function ImageJobCard({
             />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[#8E8EA6]">
-              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-purple-300" />
-              <span className="truncate font-mono text-[10px] text-[#B4B4CC]">
+            <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
+              <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]" />
+              <span className="truncate font-mono text-[10px] text-[var(--text)]">
                 {job.modelUsed || "AI Image"}
               </span>
               {job.savedInProject && job.relativePath ? (
-                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-300">
+                <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] text-emerald-700 dark:text-emerald-300">
                   Saved: {job.relativePath}
                 </span>
               ) : null}
@@ -830,7 +851,7 @@ function ImageJobCard({
                   type="button"
                   disabled={saving}
                   onClick={() => void handleSaveToProject()}
-                  className="inline-flex items-center gap-1 rounded-lg border border-[#2B2B3C] bg-[#161622] px-2.5 py-1 text-[11px] text-[#D8D8EC] hover:border-purple-500/50 hover:bg-[#1D1D2D] disabled:opacity-50"
+                  className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--text)] hover:border-[var(--primary)] disabled:opacity-50 cursor-pointer"
                 >
                   {saving ? <Loader2 className="h-3 w-3 animate-spin" /> : <FolderPlus className="h-3 w-3" />}
                   <span>Save to Project</span>
@@ -839,7 +860,7 @@ function ImageJobCard({
               <button
                 type="button"
                 onClick={handleDownload}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#2B2B3C] bg-[#161622] px-2.5 py-1 text-[11px] text-[#D8D8EC] hover:border-sky-500/50 hover:bg-[#1D1D2D]"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[11px] text-[var(--text)] hover:border-sky-500/60 cursor-pointer"
               >
                 <Download className="h-3 w-3" />
                 <span>Download</span>
@@ -851,10 +872,18 @@ function ImageJobCard({
                   setCopiedPrompt(true);
                   window.setTimeout(() => setCopiedPrompt(false), 1500);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#2B2B3C] bg-[#161622] px-2 py-1 text-[11px] text-[#A2A2BC] hover:text-white"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
                 title="Copy prompt"
               >
-                {copiedPrompt ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+                {copiedPrompt ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteImageJob(job.id)}
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-[11px] text-[var(--text-muted)] hover:border-rose-500/50 hover:text-rose-500 cursor-pointer"
+                title="Delete stored image"
+              >
+                <Trash2 className="h-3 w-3" />
               </button>
             </div>
           </div>
@@ -862,10 +891,10 @@ function ImageJobCard({
       ) : (
         <div className="flex items-center justify-between gap-3 p-3.5">
           <div className="flex min-w-0 items-start gap-2.5">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
             <div className="min-w-0 space-y-0.5">
-              <div className="text-xs font-medium text-[#E8E8F4]">Image generation did not complete</div>
-              <p className="truncate text-[11px] text-[#8E8EA6]">
+              <div className="text-xs font-medium text-[var(--text)]">Image generation did not complete</div>
+              <p className="truncate text-[11px] text-[var(--text-muted)]">
                 {job?.error || "Image job is no longer in memory."}
               </p>
             </div>
@@ -880,7 +909,7 @@ function ImageJobCard({
                 workspaceFolder: targetWorkspace,
               })
             }
-            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[#2E2E42] bg-[#171725] px-2.5 py-1.5 text-[11px] font-medium text-white hover:border-purple-400/60 hover:bg-[#1F1F33]"
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1.5 text-[11px] font-medium text-[var(--text)] hover:border-[var(--primary)] cursor-pointer"
           >
             <RefreshCw className="h-3 w-3" />
             <span>Retry</span>

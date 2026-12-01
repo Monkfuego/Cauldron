@@ -27,6 +27,7 @@ import {
   Paperclip,
   Play,
   Plus,
+  RefreshCw,
   ShieldAlert,
   SlidersHorizontal,
   Terminal,
@@ -396,7 +397,7 @@ export const ArchitectPage: React.FC = () => {
   }, [localLlamaModel]);
 
   useEffect(() => {
-    const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
+    const providers = ["openai", "anthropic", "gemini", "openrouter", "openai_compatible"] as const;
     Promise.all(providers.map(async (p) => ((await api.checkAiApiKey(p).catch(() => false)) ? p : null))).then(
       async (res) => {
         const active = res.filter((x): x is NonNullable<typeof x> => x !== null);
@@ -410,7 +411,9 @@ export const ArchitectPage: React.FC = () => {
                   ? "https://generativelanguage.googleapis.com/v1beta"
                   : p === "anthropic"
                     ? "https://api.anthropic.com/v1"
-                    : "https://api.openai.com/v1";
+                    : p === "openrouter"
+                      ? "https://openrouter.ai/api/v1"
+                      : "https://api.openai.com/v1";
             const ids = await api.listProviderModels(p, baseUrl).catch(() => []);
             return [p, ids] as const;
           })
@@ -492,7 +495,8 @@ export const ArchitectPage: React.FC = () => {
     if (!folderPath) return undefined;
     try {
       const cleanLabel = label.replace(/[^a-zA-Z0-9 _.-]/g, "").slice(0, 48) || "turn";
-      const cmd = `if (-not (Test-Path .git)) { git init | Out-Null }; git add -A; git commit -m "checkpoint: ${cleanLabel}" --allow-empty | Out-Null; git rev-parse HEAD`;
+      // Only create a git commit when actual workspace files changed (never pollute history with empty chat commits)
+      const cmd = `if (-not (Test-Path .git)) { git init | Out-Null }; $st = git status --porcelain; if ($st) { git add -A; git commit -m "checkpoint: ${cleanLabel}" | Out-Null }; if (git rev-parse --verify HEAD 2>$null) { git rev-parse HEAD }`;
       const res = await api.runUserTerminalCommand("powershell", folderPath, cmd);
       const hash = res.stdout.trim().split(/\r?\n/).pop()?.trim();
       return hash && /^[0-9a-f]{7,40}$/i.test(hash) ? hash : undefined;
@@ -758,6 +762,10 @@ export const ArchitectPage: React.FC = () => {
 
       setPendingClarifications(result.clarifying_questions ?? []);
       setClarifyMode("build");
+      const liveWs = useAppStore.getState().wizardSession;
+      const sameProject =
+        liveWs.createdProjectId &&
+        liveWs.projectName.trim().toLowerCase() === result.project_name.trim().toLowerCase();
       setWizardSession({
         plan: result,
         spells: result.spells,
@@ -765,8 +773,8 @@ export const ArchitectPage: React.FC = () => {
         clientName: result.client_name,
         clientCompany: result.client_company,
         budgetVal: String(result.cost_budget.estimated_project_value || 0),
-        createdProjectId: null,
-        createdFolderPath: "",
+        createdProjectId: sameProject ? liveWs.createdProjectId : null,
+        createdFolderPath: sameProject ? liveWs.createdFolderPath : "",
         sessionTokensUsed: sessionTokensUsed + (result.tokens_used || 0),
         turns: [...nextTurns, { id: crypto.randomUUID(), role: "assistant", text: result.summary, plan: result }],
         running: false,
@@ -783,7 +791,7 @@ export const ArchitectPage: React.FC = () => {
     } catch (err) {
       const errStr = String(err);
       const isModelUnavailable =
-        /404|NOT_FOUND|not found|not supported|model_not_found|invalid model|does not exist|permission|403|400/i.test(
+        /429|410|404|NOT_FOUND|not found|not supported|model_not_found|invalid model|does not exist|permission|403|400|502|503|too many requests|rate.?limit|quota|gone/i.test(
           errStr
         );
 
@@ -875,18 +883,43 @@ export const ArchitectPage: React.FC = () => {
             // Fall through cleanly without raw error dump
           }
         } else {
+          setWizardSession({
+            turns: [
+              ...useAppStore.getState().wizardSession.turns,
+              {
+                id: crypto.randomUUID(),
+                role: "assistant",
+                text: `Error: ${activeModel.label} is not available on this API key. Choose another model in Run settings and retry.`,
+                timestamp: new Date().toISOString(),
+                isError: true,
+                retryPrompt: rawText,
+              },
+            ],
+            running: false,
+            activeWorker: "",
+            activeStatusText: "",
+          });
           addToast({
             type: "warning",
             title: `${activeModel.label} is not available on this API key`,
             description: "Choose an available model from Run settings.",
           });
-          setWizardSession({ turns, running: false, activeWorker: "", activeStatusText: "" });
           return;
         }
       }
 
       setWizardSession({
-        turns,
+        turns: [
+          ...useAppStore.getState().wizardSession.turns,
+          {
+            id: crypto.randomUUID(),
+            role: "assistant",
+            text: `Error: ${isModelUnavailable ? `${activeModel?.label || "Model"} unavailable on this API key.` : errStr}`,
+            timestamp: new Date().toISOString(),
+            isError: true,
+            retryPrompt: rawText,
+          },
+        ],
         running: false,
         activeWorker: "",
         activeStatusText: "",
@@ -919,6 +952,39 @@ export const ArchitectPage: React.FC = () => {
     setCreatingProject(true);
     setWizardSession({ activeWorker: "Architect Worker", activeStatusText: "Initializing project & folder..." });
     try {
+      // Reuse existing project with the same name instead of creating duplicates
+      const existingProjects = await api.listProjects().catch(() => []);
+      const normalizedTarget = live.projectName.trim().toLowerCase();
+      const duplicateMatch = existingProjects.find(
+        (p) => p.name.trim().toLowerCase() === normalizedTarget,
+      );
+      if (duplicateMatch) {
+        let folderPath = duplicateMatch.folder_path || "";
+        if (!folderPath) {
+          let wsRoot = settings.workspace_root.trim();
+          if (!wsRoot) wsRoot = await api.getDefaultWorkspaceRoot();
+          const folderName = slugify(live.projectName).replace(/-/g, "_") || "cauldron_project";
+          const wsRes = await api.createProjectWorkspace(
+            duplicateMatch.id,
+            wsRoot,
+            folderName,
+            ["src", "tests", "assets", "infra"],
+            [],
+            false,
+          );
+          folderPath = wsRes.project_folder_path;
+        }
+        setWizardSession({
+          createdProjectId: duplicateMatch.id,
+          createdFolderPath: folderPath,
+          activeWorker: "",
+          activeStatusText: "",
+        });
+        setSelectedProjectId(duplicateMatch.id);
+        triggerRefresh();
+        return { projectId: duplicateMatch.id, folderPath };
+      }
+
       let clientId: string | null = null;
       if (live.clientName.trim()) {
         const client = await api.saveClient({
@@ -1477,6 +1543,29 @@ export const ArchitectPage: React.FC = () => {
                       </div>
                     </div>
                     <WizardRichMessage text={turn.text} workspaceFolder={createdFolderPath} />
+                    {(turn.isError || turn.text.startsWith("Error:")) && (
+                      <div className="pt-1.5 flex items-center gap-2">
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={running}
+                          onClick={() => {
+                            const retryText =
+                              turn.retryPrompt ??
+                              turns
+                                .slice(0, turnIdx)
+                                .reverse()
+                                .find((t) => t.role === "user")?.text;
+                            if (retryText) {
+                              void handleRun(retryText);
+                            }
+                          }}
+                        >
+                          <RefreshCw className="w-3 h-3" />
+                          Retry
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
 
