@@ -1,22 +1,38 @@
 export interface LlmPatternTemplate {
   id: string;
   name: string;
-  category: "langchain" | "langgraph" | "huggingface" | "mcp_evals";
+  category: "langchain" | "langgraph" | "huggingface" | "mcp_evals" | "serving_routing";
   tags: string[];
   description: string;
   installCommand: string;
   files: { relative_path: string; content: string }[];
 }
 
+export type LlmProviderName =
+  | "OpenAI"
+  | "Anthropic"
+  | "Google Gemini"
+  | "NVIDIA"
+  | "DeepSeek"
+  | "xAI"
+  | "Mistral"
+  | "Cohere"
+  | "Groq"
+  | "Together"
+  | "Perplexity"
+  | "OpenRouter"
+  | "Hugging Face / Local";
+
 export interface AgentModelSpec {
   id: string;
-  provider: "OpenAI" | "Anthropic" | "Google Gemini" | "Hugging Face / Local" | "DeepSeek";
+  provider: LlmProviderName;
   modelId: string;
   contextWindow: string;
   bestFor: string;
   toolCalling: "Excellent" | "Very Good" | "Good";
   reasoning: "High" | "Medium";
   costTier: "Low" | "Medium" | "High" | "Free (Self-Hosted)";
+  capabilities: ("coding" | "reasoning" | "fast" | "long_context" | "local" | "multimodal")[];
   notes: string;
 }
 
@@ -29,61 +45,326 @@ export interface HuggingFaceModelPreset {
   summary: string;
 }
 
+export interface EcosystemToolSpec {
+  id: string;
+  name: string;
+  category: "framework" | "inference" | "eval_guardrails";
+  language: "Python" | "TypeScript" | "Python / TS" | "CLI / Server";
+  packageName?: string;
+  installCommand: string;
+  bestFor: string;
+  notes: string;
+}
+
+export type LlmUseCaseId =
+  | "coding_agents"
+  | "multi_agent"
+  | "high_volume_routing"
+  | "long_context_rag"
+  | "private_local"
+  | "voice_multimodal"
+  | "fine_tuning";
+
+export type LlmBudgetMode = "quality" | "balanced" | "low_cost" | "free_local";
+
+export interface LlmStackRecommendation {
+  primaryModel: string;
+  fallbackModel: string;
+  framework: string;
+  servingGateway: string;
+  evalGuardrails: string;
+  rationale: string;
+  suggestedTemplateId: string;
+}
+
 export const AGENT_MODELS_MATRIX: AgentModelSpec[] = [
   {
-    id: "claude-3-7-sonnet",
+    id: "claude-fable-5-2",
     provider: "Anthropic",
-    modelId: "claude-3-7-sonnet-latest",
-    contextWindow: "200k",
-    bestFor: "Complex multi-step coding agents, LangGraph supervisors, tool orchestration",
+    modelId: "claude-fable-5-2",
+    contextWindow: "1M",
+    bestFor: "Deep long-horizon reasoning, complex autonomous research & architecture",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "High",
+    capabilities: ["reasoning", "coding", "long_context"],
+    notes: "Top Anthropic tier for demanding multi-hour agentic workflows.",
+  },
+  {
+    id: "claude-opus-5-5",
+    provider: "Anthropic",
+    modelId: "claude-opus-5-5",
+    contextWindow: "1M",
+    bestFor: "Long-horizon agentic coding, LangGraph supervisors, multi-repo orchestration",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "High",
+    capabilities: ["coding", "reasoning", "long_context"],
+    notes: "Flagship Anthropic agentic model with 1M context and structured tool use.",
+  },
+  {
+    id: "claude-sonnet-5-5",
+    provider: "Anthropic",
+    modelId: "claude-sonnet-5-5",
+    contextWindow: "1M",
+    bestFor: "Balanced production agents, code generation, fast tool orchestration",
     toolCalling: "Excellent",
     reasoning: "High",
     costTier: "Medium",
-    notes: "Supports extended thinking + reliable JSON/tool schemas.",
+    capabilities: ["coding", "reasoning", "long_context"],
+    notes: "Primary balanced tier combining high intelligence with low latency.",
   },
   {
-    id: "gpt-4o",
+    id: "claude-haiku-5-5",
+    provider: "Anthropic",
+    modelId: "claude-haiku-5-5",
+    contextWindow: "1M",
+    bestFor: "High-throughput routing, intent classification, extraction workers",
+    toolCalling: "Very Good",
+    reasoning: "Medium",
+    costTier: "Low",
+    capabilities: ["fast", "long_context"],
+    notes: "Fastest, lowest-cost Anthropic model for sub-second classification.",
+  },
+  {
+    id: "gpt-6-2-astra",
     provider: "OpenAI",
-    modelId: "gpt-4o",
-    contextWindow: "128k",
-    bestFor: "Structured outputs (`with_structured_output`), multimodal RAG, real-time routing",
+    modelId: "gpt-6.2-astra",
+    contextWindow: "1M",
+    bestFor: "Heavy reasoning, architectural critique, demanding multi-step agents",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "High",
+    capabilities: ["reasoning", "coding", "long_context", "multimodal"],
+    notes: "Flagship OpenAI reasoning model with native multimodal and strict schema support.",
+  },
+  {
+    id: "gpt-6-2-sol",
+    provider: "OpenAI",
+    modelId: "gpt-6.2-sol",
+    contextWindow: "1M",
+    bestFor: "Everyday professional workflows, structured JSON outputs, scaling apps",
     toolCalling: "Excellent",
     reasoning: "High",
     costTier: "Medium",
-    notes: "Strict JSON Schema mode guarantees Pydantic v2 conformance.",
+    capabilities: ["coding", "reasoning", "long_context", "multimodal"],
+    notes: "Balanced OpenAI workhorse for reliable tool-calling loops.",
   },
   {
-    id: "o3-mini",
+    id: "gpt-6-1-terra",
     provider: "OpenAI",
-    modelId: "o3-mini",
-    contextWindow: "200k",
-    bestFor: "Planning nodes, SQL/math verification, architectural critique",
+    modelId: "gpt-6.1-terra",
+    contextWindow: "1M",
+    bestFor: "Visual reasoning, UI inspection, computer-use & browser agents",
     toolCalling: "Very Good",
     reasoning: "High",
     costTier: "Medium",
-    notes: "Use `reasoning_effort='medium'` for balanced latency in graphs.",
+    capabilities: ["multimodal", "fast", "long_context"],
+    notes: "Optimized for screenshot parsing, OCR, and computer-use loops.",
   },
   {
-    id: "gemini-2-5-flash",
-    provider: "Google Gemini",
-    modelId: "gemini-2.5-flash",
+    id: "gpt-6-luna",
+    provider: "OpenAI",
+    modelId: "gpt-6-luna",
     contextWindow: "1M",
-    bestFor: "High-throughput extraction, long-document/repo ingestion, low-cost workers",
+    bestFor: "Ultra-efficient lightweight tasks, high-volume classification & tagging",
+    toolCalling: "Very Good",
+    reasoning: "Medium",
+    costTier: "Low",
+    capabilities: ["fast", "long_context"],
+    notes: "Budget-friendly OpenAI tier for high-QPS pipelines.",
+  },
+  {
+    id: "gemini-4-carbon",
+    provider: "Google Gemini",
+    modelId: "gemini-4-carbon",
+    contextWindow: "2M",
+    bestFor: "Deep research, full-repo synthesis, advanced software engineering",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "Medium",
+    capabilities: ["reasoning", "coding", "long_context", "multimodal"],
+    notes: "Top-tier Gemini reasoning model across massive codebases, video, and docs.",
+  },
+  {
+    id: "gemini-4-argon",
+    provider: "Google Gemini",
+    modelId: "gemini-4-argon",
+    contextWindow: "2M",
+    bestFor: "Efficient frontier reasoning balancing speed with lower inference cost",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "Low",
+    capabilities: ["reasoning", "fast", "long_context"],
+    notes: "Strong cost-to-intelligence ratio for production RAG & SQL generation.",
+  },
+  {
+    id: "gemini-4-hydrogen",
+    provider: "Google Gemini",
+    modelId: "gemini-4-hydrogen",
+    contextWindow: "1M",
+    bestFor: "Everyday coding pipelines, CI/CD PR review, and agent execution",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "Low",
+    capabilities: ["coding", "fast", "long_context"],
+    notes: "Tailored for fast developer workflows and automated test repair.",
+  },
+  {
+    id: "gemini-3-5-flash-lite",
+    provider: "Google Gemini",
+    modelId: "gemini-3.5-flash-lite",
+    contextWindow: "1M",
+    bestFor: "High-throughput extraction, intent routing, low-cost worker loops",
+    toolCalling: "Very Good",
+    reasoning: "Medium",
+    costTier: "Low",
+    capabilities: ["fast", "long_context"],
+    notes: "Ultra-low-latency tier ideal for lightweight routing and bulk classification.",
+  },
+  {
+    id: "grok-4",
+    provider: "xAI",
+    modelId: "grok-4",
+    contextWindow: "256k",
+    bestFor: "Real-time reasoning, STEM analysis, tool-augmented search agents",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "Medium",
+    capabilities: ["reasoning", "coding"],
+    notes: "Strong math/STEM reasoning with OpenAI-compatible SDK support.",
+  },
+  {
+    id: "deepseek-r1",
+    provider: "DeepSeek",
+    modelId: "deepseek-reasoner",
+    contextWindow: "128k",
+    bestFor: "Deep chain-of-thought reasoning, math, algorithms & self-hosted distillations",
+    toolCalling: "Good",
+    reasoning: "High",
+    costTier: "Low",
+    capabilities: ["reasoning", "coding", "local"],
+    notes: "Open weights available (DeepSeek-R1); very low API cost.",
+  },
+  {
+    id: "deepseek-v3",
+    provider: "DeepSeek",
+    modelId: "deepseek-chat",
+    contextWindow: "128k",
+    bestFor: "Low-cost general coding, JSON extraction, and high-volume chat",
     toolCalling: "Very Good",
     reasoning: "High",
     costTier: "Low",
-    notes: "1M token window ideal for ingesting full PDFs or codebases without aggressive chunking.",
+    capabilities: ["coding", "fast", "local"],
+    notes: "Strong MoE open-weight model with OpenAI-compatible API.",
   },
   {
-    id: "gemini-2-5-pro",
-    provider: "Google Gemini",
-    modelId: "gemini-2.5-pro",
-    contextWindow: "2M",
-    bestFor: "Deep synthesis over huge logs, video/audio/PDF multimodal agents",
+    id: "mistral-large-latest",
+    provider: "Mistral",
+    modelId: "mistral-large-latest",
+    contextWindow: "128k",
+    bestFor: "EU-compliant enterprise agents, multilingual RAG, function calling",
     toolCalling: "Excellent",
     reasoning: "High",
     costTier: "Medium",
-    notes: "Top choice when grounding across thousands of pages or large SQL schemas.",
+    capabilities: ["coding", "reasoning"],
+    notes: "Strong European multilingual support and strict JSON mode.",
+  },
+  {
+    id: "codestral-latest",
+    provider: "Mistral",
+    modelId: "codestral-latest",
+    contextWindow: "256k",
+    bestFor: "Fill-in-the-middle IDE autocomplete, fast code diffs across 80+ languages",
+    toolCalling: "Good",
+    reasoning: "Medium",
+    costTier: "Low",
+    capabilities: ["coding", "fast"],
+    notes: "Dedicated low-latency code completion & repository FIM model.",
+  },
+  {
+    id: "command-a",
+    provider: "Cohere",
+    modelId: "command-a-03-2025",
+    contextWindow: "256k",
+    bestFor: "Enterprise RAG with inline citations, multilingual grounded QA",
+    toolCalling: "Very Good",
+    reasoning: "High",
+    costTier: "Medium",
+    capabilities: ["long_context"],
+    notes: "Built-in grounded citation spans; pair with Cohere Rerank 3.5.",
+  },
+  {
+    id: "nvidia-nemotron-super-49b",
+    provider: "NVIDIA",
+    modelId: "nvidia/llama-3.3-nemotron-super-49b-v1.5",
+    contextWindow: "128k",
+    bestFor: "High-accuracy reasoning, agentic tool calling, and enterprise NIM workflows",
+    toolCalling: "Excellent",
+    reasoning: "High",
+    costTier: "Low",
+    capabilities: ["coding", "reasoning"],
+    notes: "NVIDIA NIM flagship Nemotron Super 49B (OpenAI-compatible at integrate.api.nvidia.com/v1).",
+  },
+  {
+    id: "nvidia-nemotron-70b",
+    provider: "NVIDIA",
+    modelId: "nvidia/llama-3.1-nemotron-70b-instruct",
+    contextWindow: "128k",
+    bestFor: "Instruction following, RLHF-tuned reasoning, structured JSON outputs",
+    toolCalling: "Very Good",
+    reasoning: "High",
+    costTier: "Low",
+    capabilities: ["coding", "reasoning"],
+    notes: "Available on NVIDIA NIM and OpenRouter.",
+  },
+  {
+    id: "nvidia-nemotron-mini-4b",
+    provider: "NVIDIA",
+    modelId: "nvidia/nemotron-mini-4b-instruct",
+    contextWindow: "4k",
+    bestFor: "Ultra-fast edge routing, intent classification, lightweight on-device agents",
+    toolCalling: "Good",
+    reasoning: "Medium",
+    costTier: "Free (Self-Hosted)",
+    capabilities: ["fast", "local"],
+    notes: "Compact 4B Nemotron model for low-latency NIM or local deployment.",
+  },
+  {
+    id: "groq-llama-3.3-70b",
+    provider: "Groq",
+    modelId: "llama-3.3-70b-versatile",
+    contextWindow: "128k",
+    bestFor: "Sub-second LPU inference for real-time voice and interactive coding",
+    toolCalling: "Very Good",
+    reasoning: "High",
+    costTier: "Low",
+    capabilities: ["fast", "coding"],
+    notes: "OpenAI-compatible at api.groq.com/openai/v1.",
+  },
+  {
+    id: "perplexity-sonar-pro",
+    provider: "Perplexity",
+    modelId: "sonar-pro",
+    contextWindow: "200k",
+    bestFor: "Live web-grounded research with inline citations",
+    toolCalling: "Good",
+    reasoning: "High",
+    costTier: "Medium",
+    capabilities: ["long_context"],
+    notes: "OpenAI-compatible search-grounded model at api.perplexity.ai.",
+  },
+  {
+    id: "llama-4-maverick",
+    provider: "Hugging Face / Local",
+    modelId: "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+    contextWindow: "1M",
+    bestFor: "Private multimodal + text enterprise hosting via vLLM or SGLang",
+    toolCalling: "Very Good",
+    reasoning: "High",
+    costTier: "Free (Self-Hosted)",
+    capabilities: ["local", "multimodal", "long_context"],
+    notes: "MoE architecture offering high throughput when self-hosted on H100/A100.",
   },
   {
     id: "qwen-2-5-coder-32b",
@@ -94,20 +375,253 @@ export const AGENT_MODELS_MATRIX: AgentModelSpec[] = [
     toolCalling: "Very Good",
     reasoning: "High",
     costTier: "Free (Self-Hosted)",
+    capabilities: ["coding", "local"],
     notes: "Apache-2.0 open weights; deployable via vLLM with `--enable-auto-tool-choice`.",
   },
+];
+
+export const ECOSYSTEM_DIRECTORY: EcosystemToolSpec[] = [
   {
-    id: "deepseek-r1-distill",
-    provider: "DeepSeek",
-    modelId: "deepseek-ai/DeepSeek-R1-Distill-Qwen-32B",
-    contextWindow: "128k",
-    bestFor: "Self-hosted chain-of-thought reasoning & step-by-step verification",
-    toolCalling: "Good",
-    reasoning: "High",
-    costTier: "Free (Self-Hosted)",
-    notes: "Pair with a fast tool-calling router (GPT-4o-mini / Gemini Flash) for best results.",
+    id: "langgraph",
+    name: "LangGraph",
+    category: "framework",
+    language: "Python / TS",
+    packageName: "langgraph",
+    installCommand: "pip install -U langgraph langchain-core",
+    bestFor: "Stateful cyclic agent workflows, human-in-the-loop interrupts, persistence",
+    notes: "Best when you need explicit state machines, retries, and checkpointing.",
+  },
+  {
+    id: "langchain",
+    name: "LangChain",
+    category: "framework",
+    language: "Python / TS",
+    packageName: "langchain",
+    installCommand: "pip install -U langchain langchain-openai langchain-anthropic",
+    bestFor: "Provider-agnostic chat models (`init_chat_model`), LCEL chains, structured output",
+    notes: "Standardized adapters across 50+ LLM, embedding, and vector store providers.",
+  },
+  {
+    id: "pydantic-ai",
+    name: "PydanticAI",
+    category: "framework",
+    language: "Python",
+    installCommand: "pip install -U pydantic-ai",
+    bestFor: "FastAPI-style dependency-injected, strictly typed Python agents",
+    notes: "Zero magic abstractions; built by the Pydantic team with Logfire tracing.",
+  },
+  {
+    id: "llamaindex",
+    name: "LlamaIndex Workflows",
+    category: "framework",
+    language: "Python / TS",
+    packageName: "llama-index",
+    installCommand: "pip install -U llama-index",
+    bestFor: "Document-heavy RAG, LlamaParse PDF ingestion, event-driven agent workflows",
+    notes: "Unmatched connectors for Confluence, Notion, SharePoint, and hybrid retrieval.",
+  },
+  {
+    id: "crewai",
+    name: "CrewAI",
+    category: "framework",
+    language: "Python",
+    installCommand: "pip install -U crewai crewai-tools",
+    bestFor: "Role-based multi-agent crews (Researcher, Writer, Reviewer) with sequential/hierarchical flows",
+    notes: "Fast to prototype multi-persona business automation teams.",
+  },
+  {
+    id: "autogen-ag2",
+    name: "AutoGen / AG2",
+    category: "framework",
+    language: "Python",
+    installCommand: "pip install -U autogen-agentchat autogen-ext",
+    bestFor: "Asynchronous multi-agent conversation topologies & sandboxed code execution",
+    notes: "v0.4+ uses an event-driven actor runtime for distributed agents.",
+  },
+  {
+    id: "vercel-ai-sdk",
+    name: "Vercel AI SDK",
+    category: "framework",
+    language: "TypeScript",
+    packageName: "ai",
+    installCommand: "npm i ai @ai-sdk/openai @ai-sdk/anthropic @ai-sdk/google",
+    bestFor: "Next.js / React streaming UIs, `streamText`, `generateObject`, client tool hooks",
+    notes: "Top choice for TypeScript full-stack web apps.",
+  },
+  {
+    id: "fastmcp",
+    name: "FastMCP (Model Context Protocol)",
+    category: "framework",
+    language: "Python / TS",
+    installCommand: "pip install -U mcp",
+    bestFor: "Exposing local/enterprise tools, DBs, and resources to any MCP-compatible agent",
+    notes: "Standard open protocol supported by Claude, Antigravity, Cursor, and LangGraph.",
+  },
+  {
+    id: "vllm",
+    name: "vLLM",
+    category: "inference",
+    language: "CLI / Server",
+    installCommand: "pip install -U vllm && vllm serve Qwen/Qwen2.5-Coder-32B-Instruct",
+    bestFor: "High-throughput GPU serving with PagedAttention & OpenAI-compatible API",
+    notes: "Industry standard for self-hosting open-weight models in production.",
+  },
+  {
+    id: "sglang",
+    name: "SGLang",
+    category: "inference",
+    language: "CLI / Server",
+    installCommand: "pip install -U sglang[all]",
+    bestFor: "Ultra-fast RadixAttention prefix caching & constrained JSON decoding",
+    notes: "Ideal for multi-turn agent loops that reuse long system prompts.",
+  },
+  {
+    id: "ollama",
+    name: "Ollama",
+    category: "inference",
+    language: "CLI / Server",
+    installCommand: "ollama pull qwen2.5-coder:14b && ollama serve",
+    bestFor: "One-command local GGUF inference on laptop CPU/GPU (Mac/Windows/Linux)",
+    notes: "Automatically exposes `http://localhost:11434/v1` OpenAI-compatible endpoints.",
+  },
+  {
+    id: "litellm",
+    name: "LiteLLM Proxy",
+    category: "inference",
+    language: "Python",
+    installCommand: "pip install -U litellm[proxy]",
+    bestFor: "Unified OpenAI-format gateway with budgets, rate limits, fallbacks across 100+ providers",
+    notes: "Essential when you want automatic failover (e.g. Anthropic -> OpenAI -> Gemini).",
+  },
+  {
+    id: "langfuse",
+    name: "Langfuse",
+    category: "eval_guardrails",
+    language: "Python / TS",
+    installCommand: "pip install -U langfuse",
+    bestFor: "Open-source LLM tracing, prompt versioning, cost tracking & dataset evals",
+    notes: "Self-hostable via Docker Compose or cloud; integrates with LangChain/OpenAI.",
+  },
+  {
+    id: "promptfoo",
+    name: "Promptfoo",
+    category: "eval_guardrails",
+    language: "CLI / Server",
+    installCommand: "npx promptfoo@latest init && npx promptfoo@latest eval",
+    bestFor: "CI/CD prompt regression testing, model A/B matrix, and red-team security scans",
+    notes: "Runs locally or in GitHub Actions to catch hallucinations before deploy.",
+  },
+  {
+    id: "ragas",
+    name: "Ragas",
+    category: "eval_guardrails",
+    language: "Python",
+    installCommand: "pip install -U ragas",
+    bestFor: "Automated RAG metrics: Faithfulness, Answer Relevancy, Context Precision/Recall",
+    notes: "Quantifies retrieval quality without needing manual labels for every query.",
+  },
+  {
+    id: "presidio-guardrails",
+    name: "Microsoft Presidio + Guardrails AI",
+    category: "eval_guardrails",
+    language: "Python",
+    installCommand: "pip install -U presidio-analyzer presidio-anonymizer guardrails-ai",
+    bestFor: "PII redaction (PAN, Aadhaar, SSN, emails) & schema/toxicity output validation",
+    notes: "Mandatory layer for healthcare, fintech, and enterprise compliance.",
   },
 ];
+
+export function recommendLlmStack(
+  useCase: LlmUseCaseId,
+  budget: LlmBudgetMode
+): LlmStackRecommendation {
+  if (budget === "free_local" || useCase === "private_local") {
+    return {
+      primaryModel: "Qwen/Qwen2.5-Coder-32B-Instruct (or qwen2.5-coder:14b on Ollama)",
+      fallbackModel: "meta-llama/Llama-4-Maverick-17B-128E-Instruct",
+      framework: "LangGraph + FastMCP",
+      servingGateway: "vLLM (GPU server) or Ollama (local workstation)",
+      evalGuardrails: "Langfuse (self-hosted Docker) + Presidio PII Guard",
+      rationale:
+        "100% private on-prem execution with zero external API egress, Apache-2.0/open weights, and native OpenAI-compatible tool calling.",
+      suggestedTemplateId: "litellm-fallback-router",
+    };
+  }
+
+  switch (useCase) {
+    case "coding_agents":
+      return {
+        primaryModel:
+          budget === "low_cost"
+            ? "gemini-4-hydrogen"
+            : budget === "balanced"
+              ? "claude-sonnet-5-5"
+              : "claude-opus-5-5",
+        fallbackModel: budget === "low_cost" ? "deepseek-chat" : "gpt-6.2-astra",
+        framework: "LangGraph (StateGraph + ToolNode) + FastMCP",
+        servingGateway: "LiteLLM Proxy (fallback + token cache)",
+        evalGuardrails: "Promptfoo CI regression + Langfuse traces",
+        rationale:
+          "Frontier coding models excel at multi-file diffs, test repair, and deterministic tool schemas.",
+        suggestedTemplateId: "langgraph-supervisor-hitl",
+      };
+    case "multi_agent":
+      return {
+        primaryModel: budget === "low_cost" ? "gpt-6-luna" : "claude-sonnet-5-5",
+        fallbackModel: "gpt-6.2-sol",
+        framework: "LangGraph Supervisor (or PydanticAI for typed workers)",
+        servingGateway: "LiteLLM Proxy with per-team spend caps",
+        evalGuardrails: "Langfuse + Human-in-the-Loop checkpoints",
+        rationale:
+          "Pair a strong planner/supervisor with a fast, low-cost router/worker tier and SQLite/Postgres checkpointing.",
+        suggestedTemplateId: "langgraph-supervisor-hitl",
+      };
+    case "high_volume_routing":
+      return {
+        primaryModel: "gemini-3.5-flash-lite",
+        fallbackModel: "claude-haiku-5-5",
+        framework: "LangChain LCEL (`with_structured_output`) or PydanticAI",
+        servingGateway: "LiteLLM / SGLang with prompt prefix caching",
+        evalGuardrails: "Promptfoo JSON schema assertions",
+        rationale:
+          "Sub-second latency and lowest cost per million tokens for high-QPS classification, triage, and extraction.",
+        suggestedTemplateId: "langchain-lcel-structured",
+      };
+    case "long_context_rag":
+      return {
+        primaryModel: budget === "low_cost" ? "gemini-4-argon" : "gemini-4-carbon",
+        fallbackModel: "command-a-03-2025",
+        framework: "LlamaIndex Workflows + Hybrid Retrieval (BM25 + Dense)",
+        servingGateway: "BAAI/bge-m3 embeddings + Cohere Rerank",
+        evalGuardrails: "Ragas (Faithfulness & Context Recall) + Langfuse",
+        rationale:
+          "2M context window handles entire repositories or legal/financial PDFs alongside hybrid vector + keyword retrieval.",
+        suggestedTemplateId: "ragas-langfuse-eval",
+      };
+    case "voice_multimodal":
+      return {
+        primaryModel: budget === "low_cost" ? "gemini-4-hydrogen" : "gpt-6.1-terra",
+        fallbackModel: "gemini-4-carbon",
+        framework: "Vercel AI SDK / FastAPI WebSocket + Whisper",
+        servingGateway: "openai/whisper-large-v3-turbo + LiteLLM",
+        evalGuardrails: "Presidio PII scrubbing + Promptfoo multimodal tests",
+        rationale:
+          "Combines native vision/UI understanding with low-latency speech-to-text.",
+        suggestedTemplateId: "pydantic-ai-typed-agent",
+      };
+    case "fine_tuning":
+      return {
+        primaryModel: "Qwen/Qwen2.5-Coder-7B-Instruct (QLoRA SFT)",
+        fallbackModel: "meta-llama/Llama-3.3-70B-Instruct",
+        framework: "Hugging Face Transformers + PEFT + TRL SFTTrainer",
+        servingGateway: "vLLM LoRA adapter serving",
+        evalGuardrails: "Promptfoo holdout benchmark before vs after fine-tune",
+        rationale:
+          "4-bit NF4 QLoRA fits on a single 16-24GB GPU and beats larger general models on narrow domain formats.",
+        suggestedTemplateId: "huggingface-qlora-sft",
+      };
+  }
+}
 
 export const HUGGINGFACE_MODEL_PRESETS: HuggingFaceModelPreset[] = [
   {
@@ -147,11 +661,11 @@ export const HUGGINGFACE_MODEL_PRESETS: HuggingFaceModelPreset[] = [
 export const LLM_AGENTS_CATALOG: LlmPatternTemplate[] = [
   {
     id: "langchain-lcel-structured",
-    name: "LangChain v0.3+ LCEL & Structured Output",
+    name: "LangChain LCEL & Structured Output",
     category: "langchain",
-    tags: ["LangChain 0.3", "Pydantic v2", "LCEL", "Tool Calling"],
+    tags: ["LangChain", "Pydantic v2", "LCEL", "Tool Calling"],
     description:
-      "Modern LCEL runnable pipeline using `init_chat_model`, Pydantic v2 `with_structured_output`, and `@tool` bindings (no deprecated LLMChain).",
+      "Modern LCEL runnable pipeline using `init_chat_model`, Pydantic v2 `with_structured_output`, and `@tool` bindings.",
     installCommand: "pip install -U langchain langchain-openai langchain-anthropic pydantic",
     files: [
       {
@@ -173,7 +687,7 @@ def lookup_order_status(order_id: str) -> str:
     """Look up live customer order status by ID."""
     return f"Order {order_id}: shipped via BlueDart, ETA tomorrow."
 
-llm = init_chat_model("gpt-4o-mini", model_provider="openai", temperature=0)
+llm = init_chat_model("gpt-6.2-sol", model_provider="openai", temperature=0)
 structured_llm = llm.with_structured_output(TicketTriage)
 
 prompt = ChatPromptTemplate.from_messages([
@@ -192,21 +706,21 @@ if __name__ == "__main__":
   },
   {
     id: "langgraph-supervisor-hitl",
-    name: "LangGraph v0.2+ Multi-Agent Supervisor + Checkpointer",
+    name: "LangGraph Multi-Agent Supervisor + Checkpointer",
     category: "langgraph",
     tags: ["LangGraph", "StateGraph", "HITL", "MemorySaver", "Tools"],
     description:
       "Stateful cyclic agent graph with `MessagesState`, `ToolNode`, `tools_condition`, SQLite/Memory checkpointing, and human-in-the-loop interrupts.",
-    installCommand: "pip install -U langgraph langchain-core langchain-openai",
+    installCommand: "pip install -U langgraph langchain-core langchain-anthropic",
     files: [
       {
         relative_path: "06_AI_Agents/langgraph_agent_workflow.py",
-        content: `from typing import Annotated, Literal
+        content: `from typing import Annotated
 from typing_extensions import TypedDict
 from langchain_core.messages import BaseMessage
 from langchain_core.tools import tool
 from langchain.chat_models import init_chat_model
-from langgraph.graph import StateGraph, START, END
+from langgraph.graph import StateGraph, START
 from langgraph.graph.message import add_messages
 from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.checkpoint.memory import MemorySaver
@@ -225,7 +739,7 @@ def approve_production_deploy(service: str) -> str:
     return f"Triggered zero-downtime rollout for {service}."
 
 tools = [query_project_metrics, approve_production_deploy]
-llm = init_chat_model("claude-3-7-sonnet-latest", model_provider="anthropic").bind_tools(tools)
+llm = init_chat_model("claude-sonnet-5-5", model_provider="anthropic").bind_tools(tools)
 
 def agent_node(state: AgentState) -> dict:
     return {"messages": [llm.invoke(state["messages"])]}
@@ -244,6 +758,101 @@ if __name__ == "__main__":
     config = {"configurable": {"thread_id": "ops-session-1"}}
     out = graph.invoke({"messages": [("user", "Check latency and deploy api-gateway")]}, config)
     print("Paused before tools:", graph.get_state(config).next)
+`,
+      },
+    ],
+  },
+  {
+    id: "pydantic-ai-typed-agent",
+    name: "PydanticAI Type-Safe Dependency-Injected Agent",
+    category: "langchain",
+    tags: ["PydanticAI", "Type-Safe", "FastAPI Ready", "Structured Output"],
+    description:
+      "Clean, strongly typed Python agent with runtime dependency injection (`Deps`), tool validation, and strict Pydantic result schemas.",
+    installCommand: "pip install -U pydantic-ai",
+    files: [
+      {
+        relative_path: "06_AI_Agents/pydantic_ai_agent.py",
+        content: `from dataclasses import dataclass
+from pydantic import BaseModel
+from pydantic_ai import Agent, RunContext
+
+@dataclass
+class SupportDeps:
+    customer_id: str
+    plan_tier: str
+
+class SupportReply(BaseModel):
+    answer: str
+    escalate: bool
+    confidence: float
+
+support_agent = Agent(
+    "anthropic:claude-sonnet-5-5",
+    deps_type=SupportDeps,
+    output_type=SupportReply,
+    system_prompt="You are a concise SaaS support engineer.",
+)
+
+@support_agent.tool
+async def get_account_limits(ctx: RunContext[SupportDeps]) -> str:
+    return f"Customer {ctx.deps.customer_id} is on {ctx.deps.plan_tier} plan (100k req/day)."
+
+if __name__ == "__main__":
+    res = support_agent.run_sync(
+        "What is my current rate limit?",
+        deps=SupportDeps(customer_id="cust_92", plan_tier="Pro"),
+    )
+    print(res.output.model_dump_json(indent=2))
+`,
+      },
+    ],
+  },
+  {
+    id: "litellm-fallback-router",
+    name: "LiteLLM Multi-Provider Gateway + Automatic Fallbacks",
+    category: "serving_routing",
+    tags: ["LiteLLM", "Failover", "Cost Cap", "vLLM / Ollama"],
+    description:
+      "Production LLM router that balances requests across Anthropic, OpenAI, Gemini, and local Ollama/vLLM with automatic retries and fallbacks.",
+    installCommand: "pip install -U litellm",
+    files: [
+      {
+        relative_path: "06_AI_Agents/litellm_router.py",
+        content: `from litellm import Router
+
+router = Router(
+    model_list=[
+        {
+            "model_name": "primary-coder",
+            "litellm_params": {"model": "anthropic/claude-sonnet-5-5"},
+        },
+        {
+            "model_name": "primary-coder",
+            "litellm_params": {"model": "openai/gpt-6.2-sol"},
+        },
+        {
+            "model_name": "fast-router",
+            "litellm_params": {"model": "gemini/gemini-3.5-flash-lite"},
+        },
+        {
+            "model_name": "local-fallback",
+            "litellm_params": {
+                "model": "ollama/qwen2.5-coder:14b",
+                "api_base": "http://localhost:11434",
+            },
+        },
+    ],
+    fallbacks=[{"primary-coder": ["fast-router", "local-fallback"]}],
+    num_retries=2,
+)
+
+if __name__ == "__main__":
+    resp = router.completion(
+        model="primary-coder",
+        messages=[{"role": "user", "content": "Write a SQLite upsert query with RETURNING *."}],
+    )
+    print(resp.choices[0].message.content)
 `,
       },
     ],
@@ -352,8 +961,8 @@ if __name__ == "__main__":
 prompts:
   - "Classify this customer message as billing, bug, or feature and output JSON: {{message}}"
 providers:
-  - openai:gpt-4o-mini
-  - anthropic:messages:claude-3-5-haiku-latest
+  - openai:gpt-6-luna
+  - anthropic:messages:claude-haiku-5-5
 tests:
   - vars:
       message: "My UPI payment succeeded but invoice says unpaid"
@@ -361,6 +970,33 @@ tests:
       - type: is-json
       - type: contains
         value: "billing"
+`,
+      },
+    ],
+  },
+  {
+    id: "ragas-langfuse-eval",
+    name: "Ragas RAG Evaluation + Langfuse Observability",
+    category: "mcp_evals",
+    tags: ["Ragas", "Langfuse", "RAG Evals", "Faithfulness"],
+    description:
+      "Score RAG answers for Faithfulness and Answer Relevancy while logging traces to Langfuse.",
+    installCommand: "pip install -U ragas langfuse datasets",
+    files: [
+      {
+        relative_path: "06_AI_Agents/ragas_eval.py",
+        content: `from datasets import Dataset
+from ragas import evaluate
+from ragas.metrics import faithfulness, answer_relevancy
+
+samples = Dataset.from_dict({
+    "question": ["How does webhook idempotency work?"],
+    "answer": ["Store the event_id in a unique DB column before processing."],
+    "contexts": [["Webhooks should deduplicate using a unique event_id constraint."]],
+})
+
+score = evaluate(samples, metrics=[faithfulness, answer_relevancy])
+print(score)
 `,
       },
     ],
@@ -396,9 +1032,9 @@ from transformers import pipeline
 pipe = pipeline(
     "${preset.task}",
     model="${preset.repoId}",
-    torch_dtype=torch.bfloat16,
     device_map="auto",
+    torch_dtype=torch.bfloat16,
 )
-print("Loaded ${preset.repoId} (${preset.vramHint})")
+print(pipe("Summarize distributed locking with Redis vs Postgres advisory locks."))
 `;
 }

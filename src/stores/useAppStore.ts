@@ -1,5 +1,41 @@
 import { create } from "zustand";
 import type { AppRoute, AppSettings } from "@/types";
+import type { BlueWizardPlan, WizardSpell } from "@/services/ai/blueWizardEngine";
+
+export interface WizardTurnAttachment {
+  id: string;
+  name: string;
+  kind: "image" | "video" | "file";
+  previewUrl?: string;
+}
+
+export interface WizardPlaygroundTurn {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  timestamp?: string;
+  gitCommitHash?: string;
+  attachments?: WizardTurnAttachment[];
+  plan?: BlueWizardPlan;
+}
+
+export interface WizardSessionState {
+  activeSessionId: string;
+  selectedModelId: string;
+  sessionTokensUsed: number;
+  turns: WizardPlaygroundTurn[];
+  plan: BlueWizardPlan | null;
+  spells: WizardSpell[];
+  running: boolean;
+  activeStatusText: string;
+  activeWorker: string;
+  projectName: string;
+  clientName: string;
+  clientCompany: string;
+  budgetVal: string;
+  createdProjectId: string | null;
+  createdFolderPath: string;
+}
 
 export interface ToastItem {
   id: string;
@@ -57,8 +93,14 @@ interface AppState {
   toasts: ToastItem[];
   confirmDialog: ConfirmDialogState | null;
   refreshCounter: number;
+  pendingCodeStudioFile: string | null;
+  wizardSession: WizardSessionState;
 
   navigate: (route: AppRoute, opts?: { projectId?: string; clientId?: string }) => void;
+  setPendingCodeStudioFile: (path: string | null) => void;
+  setWizardSession: (patch: Partial<WizardSessionState>) => void;
+  updateWizardSpell: (id: string, patch: Partial<WizardSpell>) => void;
+  resetWizardSession: () => void;
   setSelectedProjectId: (projectId: string | null) => void;
   setSidebarCollapsed: (collapsed: boolean) => void;
   setCommandPaletteOpen: (open: boolean) => void;
@@ -102,6 +144,58 @@ export const useAppStore = create<AppState>((set) => ({
   toasts: [],
   confirmDialog: null,
   refreshCounter: 0,
+  pendingCodeStudioFile: null,
+  wizardSession: {
+    activeSessionId: `sess_${Date.now()}`,
+    selectedModelId:
+      typeof window !== "undefined" && typeof localStorage?.getItem === "function"
+        ? localStorage.getItem("cauldron_bw_model_id") || ""
+        : "",
+    sessionTokensUsed: 0,
+    turns: [],
+    plan: null,
+    spells: [],
+    running: false,
+    activeStatusText: "",
+    activeWorker: "",
+    projectName: "",
+    clientName: "",
+    clientCompany: "",
+    budgetVal: "0",
+    createdProjectId: null,
+    createdFolderPath: "",
+  },
+
+  setWizardSession: (patch) =>
+    set((s) => ({ wizardSession: { ...s.wizardSession, ...patch } })),
+  setPendingCodeStudioFile: (path) => set({ pendingCodeStudioFile: path }),
+  updateWizardSpell: (id, patch) =>
+    set((s) => ({
+      wizardSession: {
+        ...s.wizardSession,
+        spells: s.wizardSession.spells.map((sp) => (sp.id === id ? { ...sp, ...patch } : sp)),
+      },
+    })),
+  resetWizardSession: () =>
+    set((s) => ({
+      wizardSession: {
+        activeSessionId: `sess_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        selectedModelId: s.wizardSession.selectedModelId,
+        sessionTokensUsed: 0,
+        turns: [],
+        plan: null,
+        spells: [],
+        running: false,
+        activeStatusText: "",
+        activeWorker: "",
+        projectName: "",
+        clientName: "",
+        clientCompany: "",
+        budgetVal: "0",
+        createdProjectId: null,
+        createdFolderPath: "",
+      },
+    })),
 
   navigate: (route, opts) =>
     set((state) => {

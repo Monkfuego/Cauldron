@@ -446,6 +446,7 @@ export type AppRoute =
   | "dashboard"
   | "architect"
   | "code_studio"
+  | "frontend_studio"
   | "projects"
   | "project_detail"
   | "playbooks"

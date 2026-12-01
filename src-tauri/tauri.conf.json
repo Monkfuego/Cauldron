@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "Cauldron — Fernace Lab",
+        "title": "Cauldron",
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:;"
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://cdn.tailwindcss.com; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline' https:; img-src 'self' data: blob: https:;"
     }
   },
   "bundle": {

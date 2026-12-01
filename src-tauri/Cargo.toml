@@ -1,8 +1,8 @@
 [package]
 name = "rexx-os"
 version = "0.1.0"
-description = "Rexx OS — Personal AI Freelance Operating System"
-authors = ["Rexx OS"]
+description = "Cauldron — Local-First AI Code Studio & Agency OS"
+authors = ["Monkfuego"]
 edition = "2021"
 
 [lib]

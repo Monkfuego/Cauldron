@@ -21,7 +21,7 @@ describe("receiptGenerator", () => {
       subtotal: 25000,
       taxPercent: 18,
     });
-    expect(html).toContain("Fernace Lab");
+    expect(html).toContain("Cauldron");
     expect(html).toContain("FL-2026-001");
     expect(html).toContain("INR 29500.00");
   });
@@ -35,7 +35,7 @@ describe("receiptGenerator", () => {
       paymentUrl: "https://payments.cashfree.com/links/abc",
       providerLabel: "Cashfree",
     });
-    expect(emailHtml).toContain("Fernace Lab");
+    expect(emailHtml).toContain("Cauldron");
     expect(emailHtml).toContain("Pay Securely Now");
     expect(emailHtml).toContain("https://payments.cashfree.com/links/abc");
   });

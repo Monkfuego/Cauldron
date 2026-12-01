@@ -85,7 +85,7 @@ pub fn build_activity_payload(
             "timestamps": { "start": start_epoch },
             "assets": {
                 "large_image": img,
-                "large_text": "Cauldron — Fernace Lab"
+                "large_text": "Cauldron"
             },
             "instance": true
         })

@@ -309,7 +309,40 @@ export const api = {
     user_prompt: string;
     temperature?: number;
     json_mode: boolean;
+    images?: { mime_type: string; data_base64: string }[];
   }) => invoke<{ content: string; model: string; tokens_used: number }>("run_ai_completion", { req }),
+  listProviderModels: (provider: string, baseUrl: string) =>
+    invoke<string[]>("list_provider_models", { provider, baseUrl }),
+  generateImageToWorkspace: (
+    prompt: string,
+    workspaceFolder?: string | null,
+    relativePath?: string | null,
+    preferredProvider?: string | null
+  ) =>
+    invoke<{
+      model_used: string;
+      mime_type: string;
+      saved_path: string;
+      relative_path: string;
+      data_url: string;
+    }>("generate_image_to_workspace", {
+      prompt,
+      workspaceFolder: workspaceFolder ?? null,
+      relativePath: relativePath ?? null,
+      preferredProvider: preferredProvider ?? null,
+    }),
+  saveBase64AssetToWorkspace: (
+    workspaceFolder: string,
+    relativePath: string,
+    base64Payload: string,
+  ) =>
+    invoke<string>("save_base64_asset_to_workspace", {
+      workspaceFolder,
+      relativePath,
+      base64Payload,
+    }),
+  openStandalonePreviewWindow: (title: string, target: string, isUrl: boolean) =>
+    invoke<void>("open_standalone_preview_window", { title, target, isUrl }),
   listProjectAiMessages: (projectId: string) =>
     invoke<AiMessageRecord[]>("list_project_ai_messages", { projectId }),
   saveProjectAiMessage: (
@@ -528,6 +561,24 @@ export const api = {
     }>("run_user_terminal_command", { shell, cwd, command }),
   launchExternalTerminal: (shell: "powershell" | "cmd" | "gitbash" | "zsh", cwd: string) =>
     invoke<void>("launch_external_terminal", { shell, cwd }),
+  checkLocalLlamaStatus: () =>
+    invoke<{
+      ollama_installed: boolean;
+      server_running: boolean;
+      version: string;
+      installed_models: string[];
+    }>("check_local_llama_status"),
+  installLocalLlamaModel: (modelTag: string) =>
+    invoke<string>("install_local_llama_model", { modelTag }),
+  runLocalLlamaGate: (modelTag: string, prompt: string, historySummary: string) =>
+    invoke<{
+      used_local_llama: boolean;
+      intent: "chat" | "build";
+      reply?: string;
+      model: string;
+    }>("run_local_llama_gate", { modelTag, prompt, historySummary }),
+  webSearchLive: (query: string) =>
+    invoke<{ title: string; url: string; snippet: string }[]>("web_search_live", { query }),
   listWorkflowBoards: () =>
     invoke<
       {
@@ -698,4 +749,46 @@ export const api = {
       "run_git_action",
       { folderPath, action, arg }
     ),
+  probeMcpStdio: (
+    command: string,
+    args: string[],
+    env: Record<string, string>
+  ) =>
+    invoke<{
+      ok: boolean;
+      server_name: string;
+      server_version: string;
+      tools: { name: string; description: string; input_schema: unknown }[];
+      error: string | null;
+    }>("probe_mcp_stdio", { command, args, env }),
+  callMcpStdioTool: (
+    command: string,
+    args: string[],
+    env: Record<string, string>,
+    toolName: string,
+    toolArgs: Record<string, unknown>
+  ) =>
+    invoke<string>("call_mcp_stdio_tool", {
+      command,
+      args,
+      env,
+      toolName,
+      arguments: toolArgs,
+    }),
+  runAgentSandbox: (
+    runtime: "python" | "node" | "powershell",
+    code: string,
+    workspaceFolder?: string | null
+  ) =>
+    invoke<{
+      success: boolean;
+      exit_code: number;
+      stdout: string;
+      stderr: string;
+      sandbox_dir: string;
+    }>("run_agent_sandbox", {
+      runtime,
+      code,
+      workspaceFolder: workspaceFolder ?? null,
+    }),
 };

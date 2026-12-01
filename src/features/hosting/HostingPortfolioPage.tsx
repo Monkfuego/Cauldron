@@ -23,11 +23,12 @@ import { downloadJson, slugify } from "@/utils/format";
 type HostingTab = "hosting" | "portfolio";
 
 export const HostingPortfolioPage: React.FC = () => {
-  const { addToast, openConfirm } = useAppStore();
+  const { addToast, openConfirm, selectedProjectId: storeProjectId, setSelectedProjectId: setStoreProjectId } = useAppStore();
   const [tab, setTab] = useState<HostingTab>("hosting");
 
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const selectedProjectId = storeProjectId ?? "";
+  const setSelectedProjectId = (id: string) => setStoreProjectId(id || null);
   const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
   const [hostingOutput, setHostingOutput] = useState<{
     command_label: string;

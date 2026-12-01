@@ -8,9 +8,10 @@ import { Button, Card, Input, Select, Textarea } from "@/components/ui/Primitive
 import { downloadJson } from "@/utils/format";
 
 export const OpenApiMockPage: React.FC = () => {
-  const { addToast } = useAppStore();
+  const { addToast, selectedProjectId: storeProjectId, setSelectedProjectId: setStoreProjectId } = useAppStore();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const selectedProjectId = storeProjectId ?? "";
+  const setSelectedProjectId = (id: string) => setStoreProjectId(id || null);
   const [apiTitle, setApiTitle] = useState("Client Project API");
   const [mockPort, setMockPort] = useState("4010");
   const [mockRunningUrl, setMockRunningUrl] = useState<string | null>(null);
@@ -36,9 +37,11 @@ export const OpenApiMockPage: React.FC = () => {
       .listProjects()
       .then((list) => {
         setProjects(list);
-        const withFolder = list.find((p) => p.folder_path);
-        if (withFolder) setSelectedProjectId(withFolder.id);
-        else if (list.length > 0) setSelectedProjectId(list[0].id);
+        if (!useAppStore.getState().selectedProjectId) {
+          const withFolder = list.find((p) => p.folder_path);
+          if (withFolder) setSelectedProjectId(withFolder.id);
+          else if (list.length > 0) setSelectedProjectId(list[0].id);
+        }
       })
       .catch(() => {});
     api

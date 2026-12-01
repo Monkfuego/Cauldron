@@ -813,7 +813,7 @@ export const MlLabPage: React.FC = () => {
                 }}
               >
                 <option value="csv">Uploaded CSV / JSONL Dataset</option>
-                <option value="sqlite">Rexx OS SQLite DB (Read-Only)</option>
+                <option value="sqlite">Cauldron SQLite DB (Read-Only)</option>
               </Select>
               <Button
                 size="sm"

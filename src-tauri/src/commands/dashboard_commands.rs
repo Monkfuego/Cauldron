@@ -237,7 +237,7 @@ pub fn export_all_data(state: State<'_, DbState>) -> Result<String, String> {
 
     let export = serde_json::json!({
         "exported_at": chrono::Utc::now().to_rfc3339(),
-        "app": "Rexx OS",
+        "app": "Cauldron",
         "version": "0.1.0",
         "clients": clients,
         "projects": projects,

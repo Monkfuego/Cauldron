@@ -1,5 +1,7 @@
 import React, { Suspense, lazy, useEffect, useState } from "react";
 import { api } from "@/services/api";
+import { startBackgroundCatalogRefresh } from "@/services/ai/catalogRefreshService";
+import { loadMcpServers } from "@/services/ai/mcpConnectorService";
 import { setLiveExchangeRates } from "@/utils/format";
 import { defaultSettings, useAppStore } from "@/stores/useAppStore";
 import { Sidebar } from "@/components/layout/Sidebar";
@@ -21,6 +23,9 @@ const ArchitectPage = lazy(() =>
 );
 const CodeStudioPage = lazy(() =>
   import("@/features/coding/CodeStudioPage").then((m) => ({ default: m.CodeStudioPage }))
+);
+const FrontendStudioPage = lazy(() =>
+  import("@/features/coding/FrontendStudioPage").then((m) => ({ default: m.FrontendStudioPage }))
 );
 const ProjectWorkspace = lazy(() =>
   import("@/features/projects/ProjectWorkspace").then((m) => ({ default: m.ProjectWorkspace }))
@@ -111,6 +116,9 @@ export const App: React.FC = () => {
       .then((fx) => setLiveExchangeRates(fx.rates))
       .catch(() => {});
 
+    const stopCatalogRefresh = startBackgroundCatalogRefresh();
+    void loadMcpServers();
+
     // Prefetch lazy chunks during idle time so switching modules is instant
     const timer = setTimeout(() => {
       void import("@/features/coding/CodeStudioPage");
@@ -122,7 +130,10 @@ export const App: React.FC = () => {
       void import("@/features/hosting/HostingPortfolioPage");
       void import("@/features/terminal/TerminalPage");
     }, 600);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      stopCatalogRefresh();
+    };
   }, [setSettings]);
 
   useEffect(() => {
@@ -169,7 +180,7 @@ export const App: React.FC = () => {
     const stateLabel = routeNames[route] ?? `Cauldron · ${route}`;
     const detailsLabel = activeProjectName
       ? `Project: ${activeProjectName}`
-      : "Cauldron — Fernace Lab";
+      : "Cauldron";
     api
       .setDiscordPresence(settings.discord_client_id.trim(), detailsLabel, stateLabel)
       .catch(() => {});
@@ -183,6 +194,8 @@ export const App: React.FC = () => {
         return <ArchitectPage />;
       case "code_studio":
         return <CodeStudioPage />;
+      case "frontend_studio":
+        return <FrontendStudioPage />;
       case "projects":
         return <ProjectsPage />;
       case "project_detail":

@@ -30,7 +30,7 @@ export function buildPaymentLinkEmailHtml(input: PaymentEmailTemplateInput): str
 <body style="margin:0;padding:24px;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Inter','Segoe UI',sans-serif;color:#0f172a;">
   <div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e4e4e7;border-radius:14px;overflow:hidden;">
     <div style="background:#09090b;padding:20px 28px;border-bottom:1px solid #27272a;">
-      <div style="font-size:17px;font-weight:700;color:#ffffff;">Fernace Lab</div>
+      <div style="font-size:17px;font-weight:700;color:#ffffff;">Cauldron</div>
       <div style="font-size:12px;color:#2dd4bf;font-weight:600;margin-top:2px;">Cauldron Billing</div>
     </div>
     <div style="padding:28px;">
@@ -51,7 +51,7 @@ export function buildPaymentLinkEmailHtml(input: PaymentEmailTemplateInput): str
       </p>
     </div>
     <div style="padding:14px 28px;background:#fafafa;border-top:1px solid #e4e4e7;font-size:11px;color:#71717a;">
-      Sent via Cauldron · Fernace Lab
+      Sent via Cauldron · by Monkfuego
     </div>
   </div>
 </body>

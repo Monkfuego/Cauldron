@@ -32,6 +32,11 @@ import {
 } from "lucide-react";
 import { api } from "@/services/api";
 import {
+  getCachedCatalogSnapshot,
+  subscribeCatalogSnapshot,
+  type LiveCatalogSnapshot,
+} from "@/services/ai/catalogRefreshService";
+import {
   buildFileTree,
   CODE_STUDIO_MODEL_OPTIONS,
   CODE_STUDIO_STARTER_PROMPTS,
@@ -208,6 +213,12 @@ export const CodeStudioPage: React.FC = () => {
 
   const selectedProjectId = globalProjectId ?? projects[0]?.id ?? "";
 
+  const [catalogSnapshot, setCatalogSnapshot] = useState<LiveCatalogSnapshot>(() => getCachedCatalogSnapshot());
+
+  useEffect(() => {
+    return subscribeCatalogSnapshot(setCatalogSnapshot);
+  }, []);
+
   useEffect(() => {
     const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
     Promise.all(providers.map(async (p) => ((await api.checkAiApiKey(p).catch(() => false)) ? p : null)))
@@ -216,6 +227,35 @@ export const CodeStudioPage: React.FC = () => {
 
   const availableModels = useMemo(() => {
     const list = CODE_STUDIO_MODEL_OPTIONS.filter((m) => configuredProviders.includes(m.provider));
+    for (const lm of catalogSnapshot.llmModels) {
+      const mappedProvider =
+        lm.provider === "OpenAI"
+          ? "openai"
+          : lm.provider === "Anthropic"
+            ? "anthropic"
+            : lm.provider === "Google Gemini"
+              ? "gemini"
+              : null;
+      if (
+        mappedProvider &&
+        configuredProviders.includes(mappedProvider) &&
+        !list.some((x) => x.model.toLowerCase() === lm.modelId.toLowerCase())
+      ) {
+        list.push({
+          id: `live_${lm.id}`,
+          label: lm.name,
+          provider: mappedProvider,
+          model: lm.modelId,
+          baseUrl:
+            mappedProvider === "anthropic"
+              ? "https://api.anthropic.com/v1"
+              : mappedProvider === "gemini"
+                ? "https://generativelanguage.googleapis.com/v1beta"
+                : "https://api.openai.com/v1",
+          tag: lm.contextWindow,
+        });
+      }
+    }
     if (
       configuredProviders.includes(settings.ai_provider) &&
       settings.ai_model.trim() &&
@@ -231,7 +271,7 @@ export const CodeStudioPage: React.FC = () => {
       });
     }
     return list;
-  }, [configuredProviders, settings.ai_provider, settings.ai_model, settings.ai_base_url]);
+  }, [configuredProviders, settings.ai_provider, settings.ai_model, settings.ai_base_url, catalogSnapshot]);
 
   const activeModel = useMemo(
     () => availableModels.find((m) => m.id === selectedModelId) ?? availableModels[0] ?? null,
@@ -379,7 +419,11 @@ export const CodeStudioPage: React.FC = () => {
     setSavedContent("");
     loadTree(selectedProject?.folder_path);
 
-    if (mem?.openFile && selectedProject?.folder_path) {
+    const targetPendingFile = useAppStore.getState().pendingCodeStudioFile;
+    if (targetPendingFile && selectedProject?.folder_path) {
+      useAppStore.getState().setPendingCodeStudioFile(null);
+      openFile(targetPendingFile, selectedProject.folder_path);
+    } else if (mem?.openFile && selectedProject?.folder_path) {
       openFile(mem.openFile, selectedProject.folder_path);
     }
 

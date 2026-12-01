@@ -8,7 +8,7 @@ import type { Project } from "@/types";
 
 const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
-  architect: "AI Project Architect",
+  architect: "Blue Wizard (Project & Service Orchestrator)",
   code_studio: "AI Code Studio (Natural Language Builder)",
   projects: "Projects",
   project_detail: "Project Workspace",
@@ -18,6 +18,7 @@ const ROUTE_LABELS: Record<string, string> = {
   finance: "Finance & Earnings",
   ml_lab: "ML Lab, ETL & Formats Bench",
   llm_agents: "LLM, LangGraph, Agentic Systems & Hugging Face",
+  frontend_studio: "Frontend Studio (Motion, Parallax & Responsive Preview)",
   testing_lab: "Testing Lab & HTTP Toolkit",
   database_hub: "Database Studio & Providers",
   hosting_portfolio: "Hosting (Vercel) & Portfolio",
@@ -47,6 +48,7 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
     globalSearch,
     setGlobalSearch,
     setCommandPaletteOpen,
+    wizardSession,
   } = useAppStore();
   const [projects, setProjects] = useState<Project[]>([]);
 
@@ -95,7 +97,7 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
         <button
           onClick={() => navigate("dashboard")}
           className="text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer font-medium"
-          title="Fernace Lab's Cauldron"
+          title="Cauldron"
         >
           Cauldron
         </button>
@@ -120,8 +122,28 @@ export const TopBar: React.FC<{ activeProjectName?: string }> = ({ activeProject
         )}
       </div>
 
-      {/* Search + Multi-Project Switcher + Command + Actions */}
+      {/* Search + Live Blue Wizard Status + Multi-Project Switcher */}
       <div className="flex items-center gap-2 min-w-0">
+        {(wizardSession.running || wizardSession.spells.length > 0) && (
+          <button
+            type="button"
+            onClick={() => navigate("architect")}
+            title="Open Blue Wizard Orchestrator"
+            className="hidden md:flex items-center gap-1.5 px-2.5 h-7.5 border border-[#38BDF8]/40 bg-[#38BDF8]/10 text-[11px] font-mono text-[var(--text)] hover:border-[#38BDF8] cursor-pointer max-w-64 truncate"
+          >
+            <span
+              className={`w-2 h-2 rounded-full shrink-0 ${
+                wizardSession.running ? "bg-[#38BDF8] animate-ping" : "bg-emerald-400"
+              }`}
+            />
+            <span className="truncate">
+              {wizardSession.running
+                ? `${wizardSession.activeWorker || "Blue Wizard"}: ${wizardSession.activeStatusText || "Working..."}`
+                : `Blue Wizard: ${wizardSession.spells.filter((s) => s.status === "done").length}/${wizardSession.spells.length} Spells`}
+            </span>
+          </button>
+        )}
+
         {projects.length > 0 && (
           <div className="hidden lg:flex items-center gap-1.5 px-2 h-7.5 rounded-md bg-[var(--bg)] border border-[var(--border)]">
             <FolderGit2 className="w-3.5 h-3.5 text-[var(--primary)] shrink-0" />

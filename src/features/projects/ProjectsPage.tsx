@@ -478,7 +478,7 @@ export const ProjectsPage: React.FC = () => {
                   <Input
                     value={customRoot}
                     onChange={(e) => setCustomRoot(e.target.value)}
-                    placeholder="Default: Documents/RexxOS_Projects"
+                    placeholder="Default: Documents/Cauldron_Projects"
                   />
                   <Button
                     type="button"

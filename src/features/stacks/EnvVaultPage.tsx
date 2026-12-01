@@ -7,9 +7,10 @@ import type { Project } from "@/types";
 import { Button, Card, Input, Select } from "@/components/ui/Primitives";
 
 export const EnvVaultPage: React.FC = () => {
-  const { addToast } = useAppStore();
+  const { addToast, selectedProjectId: storeProjectId, setSelectedProjectId: setStoreProjectId } = useAppStore();
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const selectedProjectId = storeProjectId ?? "";
+  const setSelectedProjectId = (id: string) => setStoreProjectId(id || null);
   const [envFilter, setEnvFilter] = useState<"dev" | "staging" | "prod">("dev");
   const [envVars, setEnvVars] = useState<
     { id: string; environment: "dev" | "staging" | "prod"; var_key: string; var_value: string; is_secret: boolean }[]
@@ -23,9 +24,11 @@ export const EnvVaultPage: React.FC = () => {
       .listProjects()
       .then((list) => {
         setProjects(list);
-        const withFolder = list.find((p) => p.folder_path);
-        if (withFolder) setSelectedProjectId(withFolder.id);
-        else if (list.length > 0) setSelectedProjectId(list[0].id);
+        if (!useAppStore.getState().selectedProjectId) {
+          const withFolder = list.find((p) => p.folder_path);
+          if (withFolder) setSelectedProjectId(withFolder.id);
+          else if (list.length > 0) setSelectedProjectId(list[0].id);
+        }
       })
       .catch(() => {});
   }, []);

@@ -90,7 +90,10 @@ export const TestingLabPage: React.FC = () => {
 
   // Test Runner State
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const storeProjectId = useAppStore((s) => s.selectedProjectId);
+  const setStoreProjectId = useAppStore((s) => s.setSelectedProjectId);
+  const selectedProjectId = storeProjectId ?? "";
+  const setSelectedProjectId = (id: string) => setStoreProjectId(id || null);
   const [customTestFolder, setCustomTestFolder] = useState("");
   const [runnerBin, setRunnerBin] = useState("npm");
   const [runnerArgs, setRunnerArgs] = useState("test");

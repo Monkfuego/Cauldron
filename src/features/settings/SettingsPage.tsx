@@ -18,14 +18,29 @@ import { CLOUD_PROVIDER_SPECS } from "@/services/integrations/cloudProviders";
 import { useAppStore } from "@/stores/useAppStore";
 import { Badge, Button, Card, Input, Select } from "@/components/ui/Primitives";
 import { ServiceLogo } from "@/components/ui/ServiceLogos";
+import { AgentToolsAndMcpPanel } from "@/features/settings/AgentToolsAndMcpPanel";
 import { downloadJson } from "@/utils/format";
 
 const PROVIDER_DEFAULTS: Record<string, { model: string; baseUrl: string }> = {
-  openai: { model: "gpt-4o-mini", baseUrl: "https://api.openai.com/v1" },
-  anthropic: { model: "claude-3-5-sonnet-latest", baseUrl: "https://api.anthropic.com/v1" },
-  gemini: { model: "gemini-2.5-flash", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
-  openai_compatible: { model: "llama3.1", baseUrl: "http://localhost:11434/v1" },
+  openai: { model: "gpt-6.2-sol", baseUrl: "https://api.openai.com/v1" },
+  anthropic: { model: "claude-sonnet-5-5", baseUrl: "https://api.anthropic.com/v1" },
+  gemini: { model: "gemini-3.5-flash-lite", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+  openai_compatible: { model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", baseUrl: "https://integrate.api.nvidia.com/v1" },
 };
+
+const OPENAI_COMPATIBLE_PRESETS: { label: string; model: string; baseUrl: string }[] = [
+  { label: "NVIDIA NIM (Nemotron)", model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", baseUrl: "https://integrate.api.nvidia.com/v1" },
+  { label: "OpenRouter", model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", baseUrl: "https://openrouter.ai/api/v1" },
+  { label: "Groq", model: "llama-3.3-70b-versatile", baseUrl: "https://api.groq.com/openai/v1" },
+  { label: "DeepSeek", model: "deepseek-chat", baseUrl: "https://api.deepseek.com/v1" },
+  { label: "Mistral", model: "mistral-large-latest", baseUrl: "https://api.mistral.ai/v1" },
+  { label: "xAI Grok", model: "grok-3", baseUrl: "https://api.x.ai/v1" },
+  { label: "Together AI", model: "meta-llama/Llama-3.3-70B-Instruct-Turbo", baseUrl: "https://api.together.xyz/v1" },
+  { label: "Fireworks AI", model: "accounts/fireworks/models/deepseek-v3", baseUrl: "https://api.fireworks.ai/inference/v1" },
+  { label: "Perplexity", model: "sonar-pro", baseUrl: "https://api.perplexity.ai" },
+  { label: "Hugging Face", model: "Qwen/Qwen2.5-Coder-32B-Instruct", baseUrl: "https://router.huggingface.co/v1" },
+  { label: "Ollama (Local)", model: "qwen2.5-coder:14b", baseUrl: "http://localhost:11434/v1" },
+];
 
 export const SettingsPage: React.FC = () => {
   const { settings, setSettings, addToast, openConfirm } = useAppStore();
@@ -39,6 +54,8 @@ export const SettingsPage: React.FC = () => {
   const [installingCli, setInstallingCli] = useState<string | null>(null);
   const [configuredKeyProviders, setConfiguredKeyProviders] = useState<string[]>([]);
   const [aiUsage, setAiUsage] = useState<Awaited<ReturnType<typeof api.getAiUsageSummary>> | null>(null);
+  const [liveProviderModels, setLiveProviderModels] = useState<string[]>([]);
+  const [fetchingModels, setFetchingModels] = useState(false);
 
   const refreshAiInventoryAndUsage = async () => {
     const providers = ["openai", "anthropic", "gemini", "openai_compatible"] as const;
@@ -197,7 +214,7 @@ export const SettingsPage: React.FC = () => {
         api
           .setDiscordPresence(
             form.discord_client_id.trim(),
-            "Cauldron — Fernace Lab",
+            "Cauldron",
             "Configuring Settings"
           )
           .catch(() => {});
@@ -245,7 +262,7 @@ export const SettingsPage: React.FC = () => {
     try {
       const dest = await save({
         title: "Save SQLite Database Backup",
-        defaultPath: `rexx_os_backup_${new Date().toISOString().slice(0, 10)}.db`,
+        defaultPath: `cauldron_backup_${new Date().toISOString().slice(0, 10)}.db`,
         filters: [{ name: "SQLite Database", extensions: ["db"] }],
       });
       if (dest) {
@@ -260,7 +277,7 @@ export const SettingsPage: React.FC = () => {
   const handleExportJson = async () => {
     try {
       const raw = await api.exportAllData();
-      downloadJson(`rexx_os_export_${new Date().toISOString().slice(0, 10)}.json`, JSON.parse(raw));
+      downloadJson(`cauldron_export_${new Date().toISOString().slice(0, 10)}.json`, JSON.parse(raw));
       addToast({ type: "success", title: "Exported application data JSON" });
     } catch (err) {
       addToast({ type: "error", title: "Export failed", description: String(err) });
@@ -371,7 +388,38 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div>
-            <label className="block text-xs font-medium mb-1.5">Model (API ID, no spaces)</label>
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="block text-xs font-medium">Model (API ID, no spaces)</label>
+              <button
+                type="button"
+                disabled={fetchingModels}
+                onClick={async () => {
+                  setFetchingModels(true);
+                  try {
+                    const models = await api.listProviderModels(form.ai_provider, form.ai_base_url);
+                    setLiveProviderModels(models);
+                    if (models.length > 0 && !models.includes(form.ai_model)) {
+                      const preferred =
+                        models.find((m) => m.includes("nemotron") || m.includes("flash") || m.includes("gpt-4o")) ??
+                        models[0];
+                      setForm((prev) => ({ ...prev, ai_model: preferred }));
+                    }
+                    addToast({
+                      type: "success",
+                      title: `Loaded ${models.length} live model(s)`,
+                      description: models.slice(0, 4).join(", "),
+                    });
+                  } catch (err) {
+                    addToast({ type: "error", title: "Could not fetch live models", description: String(err) });
+                  } finally {
+                    setFetchingModels(false);
+                  }
+                }}
+                className="text-[10px] text-[var(--primary)] hover:underline cursor-pointer disabled:opacity-50"
+              >
+                {fetchingModels ? "Fetching..." : "Load Live Models"}
+              </button>
+            </div>
             <Input
               list="cauldron-ai-models"
               value={form.ai_model}
@@ -379,6 +427,9 @@ export const SettingsPage: React.FC = () => {
               placeholder="gpt-4o-mini"
             />
             <datalist id="cauldron-ai-models">
+              {liveProviderModels.map((m) => (
+                <option key={m} value={m} />
+              ))}
               {form.ai_provider === "gemini" ? (
                 <>
                   <option value="gemini-2.5-flash" />
@@ -389,6 +440,19 @@ export const SettingsPage: React.FC = () => {
                 <>
                   <option value="claude-sonnet-4-20250514" />
                   <option value="claude-3-5-haiku-20241022" />
+                </>
+              ) : form.ai_provider === "openai_compatible" ? (
+                <>
+                  <option value="nvidia/llama-3.3-nemotron-super-49b-v1.5" />
+                  <option value="nvidia/llama-3.1-nemotron-ultra-253b-v1" />
+                  <option value="nvidia/nemotron-mini-4b-instruct" />
+                  <option value="llama-3.3-70b-versatile" />
+                  <option value="deepseek-chat" />
+                  <option value="deepseek-reasoner" />
+                  <option value="mistral-large-latest" />
+                  <option value="grok-3" />
+                  <option value="sonar-pro" />
+                  <option value="qwen2.5-coder:14b" />
                 </>
               ) : (
                 <>
@@ -409,6 +473,40 @@ export const SettingsPage: React.FC = () => {
               onChange={(e) => setForm({ ...form, ai_base_url: e.target.value })}
               placeholder="https://api.openai.com/v1"
             />
+          </div>
+        </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-[var(--text-muted)]">
+            Quick OpenAI-Compatible Provider Presets (NVIDIA NIM, OpenRouter, Groq, DeepSeek, Mistral, xAI, Ollama)
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {OPENAI_COMPATIBLE_PRESETS.map((preset) => {
+              const active =
+                form.ai_provider === "openai_compatible" &&
+                form.ai_base_url.trim().toLowerCase() === preset.baseUrl.toLowerCase();
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() =>
+                    setForm({
+                      ...form,
+                      ai_provider: "openai_compatible",
+                      ai_base_url: preset.baseUrl,
+                      ai_model: preset.model,
+                    })
+                  }
+                  className={`px-2 py-1 rounded border text-[10px] font-medium cursor-pointer transition-colors ${
+                    active
+                      ? "border-[var(--primary)] bg-[var(--primary)]/15 text-[var(--primary)]"
+                      : "border-[var(--border)] bg-[var(--bg)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -725,7 +823,7 @@ export const SettingsPage: React.FC = () => {
                   await api.setDiscordPresence(
                     form.discord_client_id!.trim(),
                     "Building in Cauldron",
-                    "Fernace Lab · Live Test"
+                    "Cauldron · Live Test"
                   );
                   addToast({ type: "success", title: "Discord Rich Presence updated!" });
                 } catch (err) {
@@ -738,6 +836,9 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       </Card>
+
+      {/* Agent Tools Inspector & Universal MCP Connector */}
+      <AgentToolsAndMcpPanel />
 
       {/* Backup & Export */}
       <Card className="p-5 space-y-3">

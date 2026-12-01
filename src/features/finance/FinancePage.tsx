@@ -739,7 +739,7 @@ export const FinancePage: React.FC = () => {
       <Modal
         open={Boolean(receiptTarget)}
         onClose={() => setReceiptTarget(null)}
-        title="Fernace Lab — Payment Receipt Maker"
+        title="Cauldron — Payment Receipt Maker"
         maxWidth="max-w-2xl"
       >
         {receiptTarget && (() => {
@@ -776,7 +776,7 @@ export const FinancePage: React.FC = () => {
                     onClick={() =>
                       setEmailModal({
                         to: "",
-                        subject: `Payment Receipt #FL-${receiptTarget.id.slice(0, 8).toUpperCase()} — Fernace Lab`,
+                        subject: `Payment Receipt #CD-${receiptTarget.id.slice(0, 8).toUpperCase()} — Cauldron`,
                         note: "",
                         kind: "receipt",
                         receiptHtml: html,
@@ -832,7 +832,7 @@ export const FinancePage: React.FC = () => {
       <Modal
         open={Boolean(emailModal)}
         onClose={() => setEmailModal(null)}
-        title="Send Branded Fernace Lab Email"
+        title="Send Branded Cauldron Email"
         maxWidth="max-w-2xl"
       >
         {emailModal && (() => {

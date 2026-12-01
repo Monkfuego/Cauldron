@@ -8,13 +8,13 @@ import {
   ChevronRight,
   ClipboardList,
   Code2,
-  Compass,
   Container,
   Database,
   FlaskConical,
   GitBranch,
   IndianRupee,
   KeyRound,
+  Layers,
   LayoutDashboard,
   Rocket,
   Server,
@@ -42,8 +42,19 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
     title: "Workspace",
     items: [
       { id: "dashboard", label: "Dashboard", icon: <LayoutDashboard className="w-3.5 h-3.5" strokeWidth={1.75} /> },
-      { id: "architect", label: "Project Architect", icon: <Compass className="w-3.5 h-3.5" strokeWidth={1.75} /> },
+      {
+        id: "architect",
+        label: "Blue Wizard",
+        icon: (
+          <img
+            src="/blue-wizard-logo.png"
+            alt="Blue Wizard"
+            className="w-4 h-4 object-contain shrink-0"
+          />
+        ),
+      },
       { id: "code_studio", label: "Code Studio", icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} /> },
+      { id: "frontend_studio", label: "Frontend Studio", icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />, badge: "NEW" },
       { id: "projects", label: "Projects", icon: <Briefcase className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "playbooks", label: "Playbooks", icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "forms", label: "Intake Forms", icon: <ClipboardList className="w-3.5 h-3.5" strokeWidth={1.75} /> },

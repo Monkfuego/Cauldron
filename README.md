@@ -1,17 +1,13 @@
 <div align="center">
 
 <!-- Animated Typing Hero Banner -->
-<<<<<<< HEAD
-<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3200&pause=1000&color=A78BFA&center=true&vCenter=true&width=760&lines=Cauldron+%E2%80%94+Fernace+Lab;Built+by+Monkfuego+%E2%80%A2+AI+Code+Studio+%26+Agency+OS;24+Integrated+Modules+%E2%80%A2+Windows+%26+macOS" alt="Cauldron — Fernace Lab by Monkfuego" />
-=======
-<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3200&pause=1000&color=A78BFA&center=true&vCenter=true&width=760&lines=Cauldron+%E2%80%94+Fernace+Lab+(Rexx+OS);Local-First+AI+Code+Studio+%26+Agency+OS;24+Integrated+Modules+%E2%80%A2+Windows+%26+macOS" alt="Cauldron by Fernace Lab" />
->>>>>>> 22a2321c07c7b3f03317561ef067d3dcaa72d9ae
+<img src="https://readme-typing-svg.demolab.com?font=Inter&weight=700&size=28&duration=3200&pause=1000&color=A78BFA&center=true&vCenter=true&width=760&lines=Cauldron;Built+by+Monkfuego+%E2%80%A2+AI+Code+Studio+%26+Agency+OS;24+Integrated+Modules+%E2%80%A2+Windows+%26+macOS" alt="Cauldron by Monkfuego" />
 
 <p>
   <a href="https://github.com/Monkfuego">
     <img src="https://github.com/Monkfuego.png" width="64" height="64" alt="Monkfuego" style="border-radius: 50%;" />
   </a><br/>
-  <strong>Cauldron — Fernace Lab</strong> • Author &amp; Developer: <a href="https://github.com/Monkfuego"><strong>Monkfuego</strong></a><br/>
+  <strong>Cauldron</strong> • Author &amp; Developer: <a href="https://github.com/Monkfuego"><strong>Monkfuego</strong></a><br/>
   <em>A native, local-first desktop Engineering, AI Code Studio, DevOps, and Client Operations OS</em><br/>
   Built with <strong>Tauri v2</strong>, <strong>Rust</strong>, <strong>React 19</strong>, <strong>TypeScript</strong>, and <strong>SQLite</strong>.
 </p>

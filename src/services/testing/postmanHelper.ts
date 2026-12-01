@@ -227,7 +227,7 @@ export const TEST_TYPES_CATALOG: TestTypeSpec[] = [
     id: "api_integration",
     name: "API & Integration Testing",
     scope: "HTTP endpoints, database queries, auth middleware, and external webhooks",
-    tools: ["Rexx HTTP Toolkit", "Postman / Newman", "Supertest", "httpx + Pytest"],
+    tools: ["Cauldron HTTP Toolkit", "Postman / Newman", "Supertest", "httpx + Pytest"],
     whenToRun: "After backend/DB changes and before staging deploy",
     keyMetrics: ["Status Code Contracts", "Response Schema Match", "P95 Latency"],
     checklistItems: [

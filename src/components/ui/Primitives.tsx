@@ -31,9 +31,9 @@ export const Button: React.FC<ButtonProps> = ({
     danger: "bg-[var(--danger)] text-white hover:opacity-90 border border-transparent",
   };
   const sizes = {
-    sm: "h-7 px-2.5 text-xs rounded-[4px] gap-1.5",
-    md: "h-8.5 px-3.5 text-xs font-medium rounded-[4px] gap-2",
-    lg: "h-10 px-4 text-sm font-medium rounded-[6px] gap-2",
+    sm: "h-7 px-2.5 text-xs rounded-[2px] gap-1.5",
+    md: "h-8.5 px-3.5 text-xs font-medium rounded-[2px] gap-2",
+    lg: "h-10 px-4 text-sm font-medium rounded-[2px] gap-2",
   };
   return (
     <button
@@ -58,7 +58,7 @@ export const Card: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
 }) => (
   <div
     className={cn(
-      "glass-card border border-[var(--border)] rounded-[6px] transition-colors",
+      "glass-card border border-[var(--border)] rounded-[2px] transition-colors",
       className
     )}
     {...props}
@@ -89,7 +89,7 @@ export const Badge: React.FC<BadgeProps> = ({
   return (
     <span
       className={cn(
-        "inline-flex items-center px-2 py-0.5 text-[10px] font-medium rounded-[4px] border tracking-wide",
+        "inline-flex items-center px-2 py-0.5 text-[10px] font-medium rounded-[2px] border tracking-wide",
         styles[variant],
         className
       )}
@@ -105,7 +105,7 @@ export const Input: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = ({
 }) => (
   <input
     className={cn(
-      "w-full h-8.5 px-3 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-[4px] placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
+      "w-full h-8.5 px-3 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-[2px] placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
       className
     )}
     {...props}
@@ -118,7 +118,7 @@ export const Textarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement
 }) => (
   <textarea
     className={cn(
-      "w-full px-3 py-2 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-[4px] placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors resize-y",
+      "w-full px-3 py-2 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-[2px] placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors resize-y",
       className
     )}
     {...props}
@@ -132,7 +132,7 @@ export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement>> = (
 }) => (
   <select
     className={cn(
-      "w-full h-8.5 px-2.5 text-xs bg-[var(--surface-solid)] text-[var(--text)] border border-[var(--border)] rounded-[4px] focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
+      "w-full h-8.5 px-2.5 text-xs bg-[var(--surface-solid)] text-[var(--text)] border border-[var(--border)] rounded-[2px] focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
       className
     )}
     {...props}

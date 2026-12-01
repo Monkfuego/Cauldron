@@ -29,11 +29,12 @@ import { StackTemplateGrid } from "@/features/stacks/StackTemplateGrid";
 type CicdTab = "terraform_runner" | "helpbook" | "blueprints" | "cicd";
 
 export const CicdIacPage: React.FC = () => {
-  const { addToast, openConfirm } = useAppStore();
+  const { addToast, openConfirm, selectedProjectId: storeProjectId, setSelectedProjectId: setStoreProjectId } = useAppStore();
   const [tab, setTab] = useState<CicdTab>("terraform_runner");
 
   const [projects, setProjects] = useState<Project[]>([]);
-  const [selectedProjectId, setSelectedProjectId] = useState("");
+  const selectedProjectId = storeProjectId ?? "";
+  const setSelectedProjectId = (id: string) => setStoreProjectId(id || null);
   const [customFolder, setCustomFolder] = useState("");
   const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
 

@@ -141,7 +141,7 @@ export const DatabaseHubPage: React.FC = () => {
     if (settings.confirm_before_external_ai) {
       openConfirm({
         title: `Generate ${selected.name} implementation with AI?`,
-        description: `Rexx OS will send "${selectedProject.name}" summary to ${settings.ai_provider} (${settings.ai_model}) to generate a custom database schema.`,
+        description: `Cauldron will send "${selectedProject.name}" summary to ${settings.ai_provider} (${settings.ai_model}) to generate a custom database schema.`,
         confirmLabel: "Generate with AI",
         onConfirm: runAiSchemaGen,
       });

@@ -87,10 +87,193 @@ pub async fn test_ai_connection(
         user_prompt: "Respond with OK".to_string(),
         temperature: Some(0.0),
         json_mode: false,
+        images: None,
     })
     .await?;
     record_ai_usage(&state, &provider, &res.model, res.tokens_used, "connection_test");
     Ok(format!("Connected ({} tokens used): {}", res.tokens_used, res.content))
+}
+
+#[tauri::command]
+pub async fn list_provider_models(provider: String, base_url: String) -> Result<Vec<String>, String> {
+    crate::services::ai_service::list_models_for_provider(&provider, &base_url).await
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct GeneratedImageResult {
+    pub model_used: String,
+    pub mime_type: String,
+    pub saved_path: String,
+    pub relative_path: String,
+    pub data_url: String,
+}
+
+fn decode_base64_bytes(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+    for b in input.bytes() {
+        let val = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' | b'\n' | b'\r' | b' ' => continue,
+            _ => return Err("Invalid base64 character in image payload".to_string()),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn generate_image_to_workspace(
+    prompt: String,
+    workspace_folder: Option<String>,
+    relative_path: Option<String>,
+    preferred_provider: Option<String>,
+) -> Result<GeneratedImageResult, String> {
+    let (b64, mime_type, model_used) = crate::services::ai_service::generate_ai_image_base64(
+        prompt.trim(),
+        preferred_provider.as_deref(),
+    )
+    .await?;
+
+    let rel = relative_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("public/assets/generated_image.png")
+        .trim_start_matches('/')
+        .replace('\\', "/");
+
+    if rel.contains("..") {
+        return Err("Path traversal is not allowed in relative_path".to_string());
+    }
+
+    let saved_path = if let Some(ws) = workspace_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        let bytes = decode_base64_bytes(&b64)?;
+        let full = std::path::Path::new(ws).join(&rel);
+        if let Some(parent) = full.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating asset folder: {e}"))?;
+        }
+        std::fs::write(&full, &bytes).map_err(|e| format!("Failed writing image file: {e}"))?;
+        full.to_string_lossy().to_string()
+    } else {
+        let bytes = decode_base64_bytes(&b64)?;
+        let chat_dir = std::env::temp_dir().join("cauldron_chat_images");
+        std::fs::create_dir_all(&chat_dir).map_err(|e| format!("Failed creating chat image dir: {e}"))?;
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0);
+        let fname = std::path::Path::new(&rel)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("generated.png");
+        let full = chat_dir.join(format!("{stamp}_{fname}"));
+        std::fs::write(&full, &bytes).map_err(|e| format!("Failed writing chat image: {e}"))?;
+        full.to_string_lossy().to_string()
+    };
+
+    let data_url = format!("data:{mime_type};base64,{b64}");
+
+    Ok(GeneratedImageResult {
+        model_used,
+        mime_type,
+        saved_path,
+        relative_path: rel.to_string(),
+        data_url,
+    })
+}
+
+#[tauri::command]
+pub fn save_base64_asset_to_workspace(
+    workspace_folder: String,
+    relative_path: String,
+    base64_payload: String,
+) -> Result<String, String> {
+    let ws = workspace_folder.trim();
+    if ws.is_empty() {
+        return Err("workspace_folder is required".to_string());
+    }
+    let rel = relative_path
+        .trim()
+        .trim_start_matches('/')
+        .replace('\\', "/");
+    if rel.is_empty() || rel.contains("..") {
+        return Err("Invalid relative_path".to_string());
+    }
+    let bytes = decode_base64_bytes(&base64_payload)?;
+    let full = std::path::Path::new(ws).join(&rel);
+    if let Some(parent) = full.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed creating asset folder: {e}"))?;
+    }
+    std::fs::write(&full, &bytes).map_err(|e| format!("Failed writing asset file: {e}"))?;
+    Ok(full.to_string_lossy().to_string())
+}
+
+#[tauri::command]
+pub fn open_standalone_preview_window(
+    app: tauri::AppHandle,
+    title: String,
+    target: String,
+    is_url: bool,
+) -> Result<(), String> {
+    let parsed_url = if is_url {
+        let trimmed = target.trim();
+        let normalized = if trimmed.starts_with("http://") || trimmed.starts_with("https://") {
+            trimmed.to_string()
+        } else {
+            format!("http://{trimmed}")
+        };
+        tauri::Url::parse(&normalized).map_err(|e| format!("Invalid preview URL: {e}"))?
+    } else {
+        const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let bytes = target.as_bytes();
+        let mut encoded = String::with_capacity(((bytes.len() + 2) / 3) * 4);
+        for chunk in bytes.chunks(3) {
+            let b0 = chunk[0] as usize;
+            let b1 = if chunk.len() > 1 { chunk[1] as usize } else { 0 };
+            let b2 = if chunk.len() > 2 { chunk[2] as usize } else { 0 };
+            encoded.push(B64[b0 >> 2] as char);
+            encoded.push(B64[((b0 & 0x03) << 4) | (b1 >> 4)] as char);
+            encoded.push(if chunk.len() > 1 {
+                B64[((b1 & 0x0f) << 2) | (b2 >> 6)] as char
+            } else {
+                '='
+            });
+            encoded.push(if chunk.len() > 2 { B64[b2 & 0x3f] as char } else { '=' });
+        }
+        let data_uri = format!("data:text/html;base64,{encoded}");
+        tauri::Url::parse(&data_uri).map_err(|e| format!("Failed building preview URI: {e}"))?
+    };
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let label = format!("cauldron-preview-{stamp}");
+    let clean_title = if title.trim().is_empty() {
+        "Cauldron Standalone Preview".to_string()
+    } else {
+        title.trim().to_string()
+    };
+
+    tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::External(parsed_url))
+        .title(&clean_title)
+        .inner_size(1280.0, 840.0)
+        .resizable(true)
+        .build()
+        .map_err(|e| format!("Failed opening preview window: {e}"))?;
+
+    Ok(())
 }
 
 #[tauri::command]
@@ -253,7 +436,7 @@ pub fn get_default_workspace_root(app: tauri::AppHandle) -> Result<String, Strin
         .document_dir()
         .or_else(|_| app.path().home_dir())
         .map_err(|e| format!("Could not resolve Documents directory: {e}"))?;
-    let root = base.join("RexxOS_Projects");
+    let root = base.join("Cauldron_Projects");
     std::fs::create_dir_all(&root)
         .map_err(|e| format!("Failed to create default workspace root: {e}"))?;
     Ok(root.to_string_lossy().to_string())
@@ -1025,4 +1208,415 @@ pub async fn check_cloud_cli_status() -> std::collections::HashMap<String, CliTo
     })
     .await
     .unwrap_or_default()
+}
+
+
+#[tauri::command]
+pub async fn check_local_llama_status() -> crate::services::local_llm::LocalLlamaStatus {
+    crate::services::local_llm::get_local_llama_status().await
+}
+
+#[tauri::command]
+pub async fn install_local_llama_model(model_tag: String) -> Result<String, String> {
+    crate::services::local_llm::install_and_pull_llama(&model_tag).await
+}
+
+#[tauri::command]
+pub async fn run_local_llama_gate(
+    model_tag: String,
+    prompt: String,
+    history_summary: String,
+) -> Result<crate::services::local_llm::LocalLlamaGateResponse, String> {
+    crate::services::local_llm::run_local_llama_intent_gate(&model_tag, &prompt, &history_summary).await
+}
+
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct WebSearchSnippet {
+    pub title: String,
+    pub url: String,
+    pub snippet: String,
+}
+
+#[tauri::command]
+pub async fn web_search_live(query: String) -> Result<Vec<WebSearchSnippet>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .user_agent("Cauldron-BlueWizard/1.0")
+        .build()
+        .map_err(|e| format!("HTTP client error: {e}"))?;
+
+    let mut results: Vec<WebSearchSnippet> = Vec::new();
+
+    // 1. DuckDuckGo Instant Answer API
+    if let Ok(resp) = client
+        .get("https://api.duckduckgo.com/")
+        .query(&[("q", q), ("format", "json"), ("no_html", "1"), ("skip_disambig", "1")])
+        .send()
+        .await
+    {
+        if let Ok(json) = resp.json::<serde_json::Value>().await {
+            if let Some(abs) = json["AbstractText"].as_str().filter(|s| !s.is_empty()) {
+                results.push(WebSearchSnippet {
+                    title: json["Heading"].as_str().unwrap_or(q).to_string(),
+                    url: json["AbstractURL"].as_str().unwrap_or("").to_string(),
+                    snippet: abs.to_string(),
+                });
+            }
+            if let Some(topics) = json["RelatedTopics"].as_array() {
+                for t in topics.iter().take(5) {
+                    if let (Some(txt), Some(u)) = (t["Text"].as_str(), t["FirstURL"].as_str()) {
+                        results.push(WebSearchSnippet {
+                            title: txt.split(" - ").next().unwrap_or("Result").to_string(),
+                            url: u.to_string(),
+                            snippet: txt.to_string(),
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    // 2. Wikipedia live search fallback for fresh factual/tech queries
+    if results.len() < 3 {
+        if let Ok(resp) = client
+            .get("https://en.wikipedia.org/w/api.php")
+            .query(&[
+                ("action", "query"),
+                ("list", "search"),
+                ("srsearch", q),
+                ("srlimit", "4"),
+                ("format", "json"),
+            ])
+            .send()
+            .await
+        {
+            if let Ok(json) = resp.json::<serde_json::Value>().await {
+                if let Some(arr) = json["query"]["search"].as_array() {
+                    for item in arr {
+                        let title = item["title"].as_str().unwrap_or("").to_string();
+                        let raw_snip = item["snippet"].as_str().unwrap_or("");
+                        let clean_snip = raw_snip
+                            .replace("<span class=\"searchmatch\">", "")
+                            .replace("</span>", "");
+                        if !title.is_empty() {
+                            results.push(WebSearchSnippet {
+                                title: title.clone(),
+                                url: format!("https://en.wikipedia.org/wiki/{}", title.replace(' ', "_")),
+                                snippet: clean_snip,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(results)
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct McpDiscoveredTool {
+    pub name: String,
+    pub description: String,
+    pub input_schema: serde_json::Value,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct McpStdioProbeResult {
+    pub ok: bool,
+    pub server_name: String,
+    pub server_version: String,
+    pub tools: Vec<McpDiscoveredTool>,
+    pub error: Option<String>,
+}
+
+fn resolve_mcp_binary(cmd: &str) -> String {
+    let trimmed = cmd.trim();
+    if cfg!(target_os = "windows") {
+        let lower = trimmed.to_ascii_lowercase();
+        if matches!(lower.as_str(), "npx" | "npm" | "pnpm" | "uvx" | "yarn") {
+            return format!("{trimmed}.cmd");
+        }
+    }
+    trimmed.to_string()
+}
+
+async fn run_mcp_stdio_rpc(
+    command: String,
+    args: Vec<String>,
+    env: std::collections::HashMap<String, String>,
+    requests: Vec<serde_json::Value>,
+    target_id: i64,
+    timeout_secs: u64,
+) -> Result<(Option<serde_json::Value>, Option<serde_json::Value>), String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use tokio::process::Command;
+
+    let bin = resolve_mcp_binary(&command);
+    if bin.is_empty() {
+        return Err("MCP command cannot be empty".into());
+    }
+
+    let mut child_cmd = Command::new(&bin);
+    child_cmd
+        .args(&args)
+        .envs(env)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+
+    #[cfg(target_os = "windows")]
+    child_cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+
+    let mut child = child_cmd
+        .spawn()
+        .map_err(|e| format!("Failed to spawn MCP server `{bin}`: {e}"))?;
+
+    let mut stdin = child
+        .stdin
+        .take()
+        .ok_or_else(|| "Failed to open MCP stdin".to_string())?;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| "Failed to open MCP stdout".to_string())?;
+
+    for req in requests {
+        let line = format!("{}\n", req.to_string());
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| format!("Failed writing to MCP stdin: {e}"))?;
+    }
+    let _ = stdin.flush().await;
+
+    let mut reader = BufReader::new(stdout).lines();
+    let mut init_resp: Option<serde_json::Value> = None;
+    let mut target_resp: Option<serde_json::Value> = None;
+
+    let read_res = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), async {
+        while let Ok(Some(line)) = reader.next_line().await {
+            let trimmed = line.trim();
+            if !trimmed.starts_with('{') {
+                continue;
+            }
+            if let Ok(json) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                if json.get("id").and_then(|v| v.as_i64()) == Some(1) {
+                    init_resp = Some(json);
+                } else if json.get("id").and_then(|v| v.as_i64()) == Some(target_id) {
+                    target_resp = Some(json);
+                    break;
+                }
+            }
+        }
+    })
+    .await;
+
+    let _ = child.kill().await;
+
+    if read_res.is_err() && target_resp.is_none() {
+        return Err(format!(
+            "Timed out after {timeout_secs}s waiting for MCP JSON-RPC response from `{bin}`"
+        ));
+    }
+
+    Ok((init_resp, target_resp))
+}
+
+#[tauri::command]
+pub async fn probe_mcp_stdio(
+    command: String,
+    args: Vec<String>,
+    env: std::collections::HashMap<String, String>,
+) -> Result<McpStdioProbeResult, String> {
+    let requests = vec![
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "Cauldron", "version": "0.1.0" }
+            }
+        }),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/list",
+            "params": {}
+        }),
+    ];
+
+    match run_mcp_stdio_rpc(command, args, env, requests, 2, 12).await {
+        Ok((init_resp, tools_resp)) => {
+            let server_name = init_resp
+                .as_ref()
+                .and_then(|r| r["result"]["serverInfo"]["name"].as_str())
+                .unwrap_or("MCP Server")
+                .to_string();
+            let server_version = init_resp
+                .as_ref()
+                .and_then(|r| r["result"]["serverInfo"]["version"].as_str())
+                .unwrap_or("1.0")
+                .to_string();
+
+            let mut tools = Vec::new();
+            if let Some(arr) = tools_resp
+                .as_ref()
+                .and_then(|r| r["result"]["tools"].as_array())
+            {
+                for t in arr {
+                    if let Some(name) = t["name"].as_str() {
+                        tools.push(McpDiscoveredTool {
+                            name: name.to_string(),
+                            description: t["description"].as_str().unwrap_or("").to_string(),
+                            input_schema: t["inputSchema"].clone(),
+                        });
+                    }
+                }
+            }
+
+            let rpc_err = tools_resp
+                .as_ref()
+                .and_then(|r| r["error"]["message"].as_str())
+                .map(|s| s.to_string());
+
+            Ok(McpStdioProbeResult {
+                ok: rpc_err.is_none() && (init_resp.is_some() || tools_resp.is_some()),
+                server_name,
+                server_version,
+                tools,
+                error: rpc_err,
+            })
+        }
+        Err(err) => Ok(McpStdioProbeResult {
+            ok: false,
+            server_name: "Unknown".into(),
+            server_version: "".into(),
+            tools: Vec::new(),
+            error: Some(err),
+        }),
+    }
+}
+
+#[tauri::command]
+pub async fn call_mcp_stdio_tool(
+    command: String,
+    args: Vec<String>,
+    env: std::collections::HashMap<String, String>,
+    tool_name: String,
+    arguments: serde_json::Value,
+) -> Result<String, String> {
+    let requests = vec![
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {},
+                "clientInfo": { "name": "Cauldron", "version": "0.1.0" }
+            }
+        }),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized"
+        }),
+        serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": tool_name,
+                "arguments": arguments
+            }
+        }),
+    ];
+
+    let (_, resp) = run_mcp_stdio_rpc(command, args, env, requests, 2, 18).await?;
+    let Some(json) = resp else {
+        return Err("MCP server closed without returning a tool result".into());
+    };
+    if let Some(err) = json.get("error") {
+        return Err(format!("MCP tool error: {err}"));
+    }
+    Ok(serde_json::to_string_pretty(&json["result"]).unwrap_or_else(|_| json["result"].to_string()))
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct AgentSandboxResult {
+    pub success: bool,
+    pub exit_code: i32,
+    pub stdout: String,
+    pub stderr: String,
+    pub sandbox_dir: String,
+}
+
+#[tauri::command]
+pub async fn run_agent_sandbox(
+    runtime: String,
+    code: String,
+    workspace_folder: Option<String>,
+) -> Result<AgentSandboxResult, String> {
+    use tokio::process::Command;
+
+    let rt = runtime.trim().to_ascii_lowercase();
+    let sandbox_dir = match workspace_folder.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(ws) => std::path::PathBuf::from(ws).join(".cauldron_sandbox"),
+        None => std::env::temp_dir().join("cauldron_agent_sandbox"),
+    };
+    std::fs::create_dir_all(&sandbox_dir)
+        .map_err(|e| format!("Failed to create sandbox dir: {e}"))?;
+
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+
+    let (bin, ext, extra_args): (&str, &str, Vec<&str>) = match rt.as_str() {
+        "python" | "py" => ("python", "py", vec![]),
+        "node" | "js" | "mjs" => ("node", "mjs", vec![]),
+        "powershell" | "ps1" => ("powershell", "ps1", vec!["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"]),
+        _ => return Err(format!("Unsupported sandbox runtime '{runtime}'. Use python, node, or powershell.")),
+    };
+
+    let script_path = sandbox_dir.join(format!("agent_{stamp}.{ext}"));
+    std::fs::write(&script_path, code.as_bytes())
+        .map_err(|e| format!("Failed to write sandbox script: {e}"))?;
+
+    let mut cmd = Command::new(bin);
+    for a in extra_args {
+        cmd.arg(a);
+    }
+    cmd.arg(&script_path).current_dir(&sandbox_dir);
+
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(0x08000000);
+
+    let output = tokio::time::timeout(std::time::Duration::from_secs(25), cmd.output())
+        .await
+        .map_err(|_| "Sandbox execution timed out after 25s".to_string())?
+        .map_err(|e| format!("Failed to execute sandbox runtime '{bin}': {e}"))?;
+
+    let exit_code = output.status.code().unwrap_or(-1);
+    let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+
+    Ok(AgentSandboxResult {
+        success: output.status.success(),
+        exit_code,
+        stdout: stdout.chars().take(6000).collect(),
+        stderr: stderr.chars().take(3000).collect(),
+        sandbox_dir: sandbox_dir.to_string_lossy().to_string(),
+    })
 }
