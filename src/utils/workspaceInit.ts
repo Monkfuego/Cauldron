@@ -23,7 +23,7 @@ export function buildProjectInitializations(opts: {
   files: StarterFileInput[];
 } {
   const { project, requirements = [], deliverables = [], playbooks = [] } = opts;
-  const folderName = slugify(project.name).replace(/-/g, "_") || "rexx_project";
+  const folderName = slugify(project.name).replace(/-/g, "_") || "cauldron_project";
 
   const pbFolders = Array.from(new Set(playbooks.flatMap((p) => p.folder_template)));
   const folders = Array.from(
@@ -93,10 +93,10 @@ export function buildProjectInitializations(opts: {
       ),
     },
     {
-      relative_path: "rexx-project.json",
+      relative_path: "cauldron-project.json",
       content: JSON.stringify(
         {
-          rexxProjectId: project.id,
+          cauldronProjectId: project.id,
           name: project.name,
           client: project.client_name ?? null,
           status: project.status,

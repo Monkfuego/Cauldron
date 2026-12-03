@@ -111,7 +111,7 @@ export const MESSAGE_QUEUES_CATALOG: MessageQueueSpec[] = [
     tradeOffs: "Higher operational complexity; overkill for <1,000 jobs/min.",
     dockerService: `services:\n  kafka:\n    image: apache/kafka:3.7.0\n    ports:\n      - "9092:9092"\n`,
     starterCodePath: "04_Development/Queues/kafka_producer.ts",
-    starterCode: `import { Kafka } from 'kafkajs';\n\nconst kafka = new Kafka({ clientId: 'rexx-app', brokers: ['localhost:9092'] });\nexport const producer = kafka.producer();\n\nexport async function publishEvent(topic: string, payload: unknown) {\n  await producer.connect();\n  await producer.send({ topic, messages: [{ value: JSON.stringify(payload) }] });\n}\n`,
+    starterCode: `import { Kafka } from 'kafkajs';\n\nconst kafka = new Kafka({ clientId: 'cauldron-app', brokers: ['localhost:9092'] });\nexport const producer = kafka.producer();\n\nexport async function publishEvent(topic: string, payload: unknown) {\n  await producer.connect();\n  await producer.send({ topic, messages: [{ value: JSON.stringify(payload) }] });\n}\n`,
   },
   {
     id: "mq_pubsub_sqs",

@@ -795,7 +795,7 @@ export const MlLabPage: React.FC = () => {
             <div>
               <h2 className="text-sm font-semibold">SQL & Schema Scratchpad</h2>
               <p className="text-[11px] text-[var(--text-muted)]">
-                Query your uploaded CSV/JSONL dataset in-memory or run read-only SELECT/PRAGMA queries against Rexx OS SQLite
+                Query your uploaded CSV/JSONL dataset in-memory or run read-only SELECT/PRAGMA queries against Cauldron SQLite
               </p>
             </div>
             <div className="flex items-center gap-2">

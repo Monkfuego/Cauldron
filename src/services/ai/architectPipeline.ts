@@ -41,7 +41,7 @@ export async function runRequestParser(
     {
       settings,
       systemPrompt:
-        "You are RequestParser for Rexx OS. Parse the freelancer's natural-language client request into structured JSON with keys: project_name, client_name, client_company, summary, primary_goal, estimated_budget_inr (number or null), timeline_hint. Never invent facts not implied by the request.",
+        "You are RequestParser for Cauldron. Parse the freelancer's natural-language client request into structured JSON with keys: project_name, client_name, client_company, summary, primary_goal, estimated_budget_inr (number or null), timeline_hint. Never invent facts not implied by the request.",
       userPrompt: `Client Request:\n"""\n${rawRequest}\n"""`,
     },
     ParsedRequestSchema
@@ -58,7 +58,7 @@ export async function runProjectClassifier(
     {
       settings,
       systemPrompt:
-        "You are ProjectClassifier for Rexx OS. Select all matching service category IDs from the provided list. Return JSON: { category_ids: string[], rationale: string }.",
+        "You are ProjectClassifier for Cauldron. Select all matching service category IDs from the provided list. Return JSON: { category_ids: string[], rationale: string }.",
       userPrompt: `Available Categories:\n${catList}\n\nClient Request:\n${rawRequest}`,
     },
     ClassificationSchema
@@ -73,7 +73,7 @@ export async function runRequirementExtractor(
     {
       settings,
       systemPrompt:
-        "You are RequirementExtractor for Rexx OS. Extract explicit requirements, deliverables, technical/business constraints, and missing information gaps from the client request. Return JSON matching { requirements: [{title, description, category, priority: 'Must Have'|'Should Have'|'Nice to Have', is_confirmed: boolean}], deliverables: [{title, description, acceptance_criteria}], constraints: string[], missing_information: string[] }.",
+        "You are RequirementExtractor for Cauldron. Extract explicit requirements, deliverables, technical/business constraints, and missing information gaps from the client request. Return JSON matching { requirements: [{title, description, category, priority: 'Must Have'|'Should Have'|'Nice to Have', is_confirmed: boolean}], deliverables: [{title, description, acceptance_criteria}], constraints: string[], missing_information: string[] }.",
       userPrompt: `Client Request:\n${rawRequest}`,
     },
     ExtractedRequirementsSchema
@@ -89,7 +89,7 @@ export async function runClarificationGenerator(
     {
       settings,
       systemPrompt:
-        "You are ClarificationGenerator for Rexx OS. Generate concise, high-signal clarification questions for the client to resolve ambiguities. Return JSON: { questions: [{id, question, why_it_matters, category}] }.",
+        "You are ClarificationGenerator for Cauldron. Generate concise, high-signal clarification questions for the client to resolve ambiguities. Return JSON: { questions: [{id, question, why_it_matters, category}] }.",
       userPrompt: `Client Request:\n${rawRequest}\n\nDetected Missing Information:\n${missingInfo.join("\n")}`,
     },
     ClarificationSchema
@@ -109,7 +109,7 @@ export async function runPlaybookSelector(
     {
       settings,
       systemPrompt:
-        "You are PlaybookSelector for Rexx OS. Pick the most relevant playbook IDs and suggest any workflow adaptations needed for this specific client request. Return JSON: { playbook_ids: string[], adaptations: string[] }.",
+        "You are PlaybookSelector for Cauldron. Pick the most relevant playbook IDs and suggest any workflow adaptations needed for this specific client request. Return JSON: { playbook_ids: string[], adaptations: string[] }.",
       userPrompt: `Categories: ${categoryIds.join(", ")}\nAvailable Playbooks:\n${pbList}\n\nRequest:\n${rawRequest}`,
     },
     PlaybookSelectionSchema
@@ -129,7 +129,7 @@ export async function runProjectBlueprintGenerator(
     {
       settings,
       systemPrompt:
-        "You are ProjectBlueprintGenerator for Rexx OS. Create a practical project blueprint with architecture summary, phases, milestones, risks, and a clean folder structure. Return JSON: { architecture_summary, tech_stack: string[], phases: [{name, goal, deliverables: string[]}], milestones: [{title, description, target_week: number}], folder_structure: string[], risks: string[] }.",
+        "You are ProjectBlueprintGenerator for Cauldron. Create a practical project blueprint with architecture summary, phases, milestones, risks, and a clean folder structure. Return JSON: { architecture_summary, tech_stack: string[], phases: [{name, goal, deliverables: string[]}], milestones: [{title, description, target_week: number}], folder_structure: string[], risks: string[] }.",
       userPrompt: `Summary: ${parsedSummary}\nRequest: ${rawRequest}\nPlaybook Folder Suggestions: ${JSON.stringify(folderHints)}`,
     },
     BlueprintSchema
@@ -145,7 +145,7 @@ export async function runTaskGenerator(
     {
       settings,
       systemPrompt:
-        "You are TaskGenerator for Rexx OS. Break the project into actionable tasks organized by phase. Return JSON: { tasks: [{phase_name, title, description, priority: 'Low'|'Medium'|'High'|'Urgent', estimated_hours: number, depends_on_title?: string}] }.",
+        "You are TaskGenerator for Cauldron. Break the project into actionable tasks organized by phase. Return JSON: { tasks: [{phase_name, title, description, priority: 'Low'|'Medium'|'High'|'Urgent', estimated_hours: number, depends_on_title?: string}] }.",
       userPrompt: `Phases: ${phases.join(", ")}\nRequest:\n${rawRequest}`,
     },
     TaskPlanSchema
@@ -161,7 +161,7 @@ export async function runFormSchemaGenerator(
     {
       settings,
       systemPrompt:
-        "You are FormSchemaGenerator for Rexx OS. Generate a client intake form JSON schema tailored to this project. Supported field types: text, textarea, number, email, url, select, multi-select, checkbox, radio, date, file. Optional conditional logic: condition: { field_key, operator: 'equals'|'not_equals'|'contains', value }. Return JSON: { title, description, fields: [{key, label, type, placeholder?, help_text?, required: boolean, options?: string[], condition?: {...}}] }.",
+        "You are FormSchemaGenerator for Cauldron. Generate a client intake form JSON schema tailored to this project. Supported field types: text, textarea, number, email, url, select, multi-select, checkbox, radio, date, file. Optional conditional logic: condition: { field_key, operator: 'equals'|'not_equals'|'contains', value }. Return JSON: { title, description, fields: [{key, label, type, placeholder?, help_text?, required: boolean, options?: string[], condition?: {...}}] }.",
       userPrompt: `Request:\n${rawRequest}\n\nKey Clarifications Needed:\n${clarifications.join("\n")}`,
     },
     DynamicFormSchemaZod
@@ -178,7 +178,7 @@ export async function runDocumentGenerator(
     {
       settings,
       systemPrompt:
-        "You are DocumentGenerator for Rexx OS. Generate starter Markdown documents (Client Brief, Scope & Architecture, Delivery Checklist). Return JSON: { documents: [{title, doc_type, filename, content}] }.",
+        "You are DocumentGenerator for Cauldron. Generate starter Markdown documents (Client Brief, Scope & Architecture, Delivery Checklist). Return JSON: { documents: [{title, doc_type, filename, content}] }.",
       userPrompt: `Project: ${projectName}\nRequest: ${rawRequest}\nRequirements:\n${requirementsSummary}`,
     },
     StarterDocsSchema
@@ -195,7 +195,7 @@ export async function runQAPlanGenerator(
     {
       settings,
       systemPrompt:
-        "You are QAPlanGenerator for Rexx OS. Generate a thorough QA & Delivery checklist tailored to the project categories and requirements. Return JSON: { checklist_title, checklist_type: 'Delivery'|'QA'|'Security', items: [{title, description, expected_result}] }.",
+        "You are QAPlanGenerator for Cauldron. Generate a thorough QA & Delivery checklist tailored to the project categories and requirements. Return JSON: { checklist_title, checklist_type: 'Delivery'|'QA'|'Security', items: [{title, description, expected_result}] }.",
       userPrompt: `Project: ${projectName}\nCategories: ${categoryNames.join(", ")}\nRequest:\n${rawRequest}`,
     },
     QAPlanSchema

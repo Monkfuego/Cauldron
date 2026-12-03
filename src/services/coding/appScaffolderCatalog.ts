@@ -23,7 +23,7 @@ export const APP_SCAFFOLDER_TEMPLATES: AppScaffoldTemplate[] = [
         relative_path: "package.json",
         content: JSON.stringify(
           {
-            name: "rexx-react-app",
+            name: "cauldron-react-app",
             private: true,
             version: "0.1.0",
             type: "module",
@@ -46,7 +46,7 @@ export const APP_SCAFFOLDER_TEMPLATES: AppScaffoldTemplate[] = [
         relative_path: "index.html",
         content: `<!doctype html>
 <html lang="en">
-  <head><meta charset="UTF-8" /><title>Rexx React App</title></head>
+  <head><meta charset="UTF-8" /><title>Cauldron React App</title></head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>`,
       },
@@ -69,7 +69,7 @@ export default function App() {
   return (
     <main style={{ fontFamily: "system-ui", padding: 32, background: "#090d16", color: "#f8fafc", minHeight: "100vh" }}>
       <h1>Production React + Vite App</h1>
-      <p>Scaffolded directly from Rexx OS Code Studio.</p>
+      <p>Scaffolded directly from Cauldron Code Studio.</p>
       <button onClick={() => setCount((c) => c + 1)}>Count: {count}</button>
     </main>
   );
@@ -102,7 +102,7 @@ describe("app sanity", () => {
         content: `from fastapi import FastAPI
 from pydantic import BaseModel
 
-app = FastAPI(title="Rexx FastAPI Service", version="1.0.0")
+app = FastAPI(title="Cauldron FastAPI Service", version="1.0.0")
 
 class ItemIn(BaseModel):
     name: str
@@ -112,7 +112,7 @@ ITEMS: list[dict] = []
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "rexx-fastapi"}
+    return {"ok": True, "service": "cauldron-fastapi"}
 
 @app.get("/items")
 def list_items():
@@ -154,7 +154,7 @@ def test_health_and_create_item():
         relative_path: "package.json",
         content: JSON.stringify(
           {
-            name: "rexx-express-api",
+            name: "cauldron-express-api",
             version: "0.1.0",
             type: "module",
             scripts: { dev: "tsx watch src/server.ts", test: "vitest run" },

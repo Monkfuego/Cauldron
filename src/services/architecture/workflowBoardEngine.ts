@@ -725,7 +725,7 @@ export function generateStarterCodeFromBoard(
       .join("\n");
     files.push({
       relative_path: "04_Development/Backend/workflow.ts",
-      content: `// Auto-generated starter pipeline from Rexx OS Workflow Board: ${boardName}\n\n${handlers}`,
+      content: `// Auto-generated starter pipeline from Cauldron Workflow Board: ${boardName}\n\n${handlers}`,
     });
   }
 

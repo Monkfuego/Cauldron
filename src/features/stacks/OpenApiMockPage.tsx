@@ -21,7 +21,7 @@ export const OpenApiMockPage: React.FC = () => {
       path: "/api/health",
       status: 200,
       summary: "Health check",
-      body: '{"ok": true, "service": "rexx-mock"}',
+      body: '{"ok": true, "service": "cauldron-mock"}',
     },
     {
       method: "GET",

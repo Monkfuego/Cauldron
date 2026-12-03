@@ -88,7 +88,7 @@ export async function askProjectAssistant(
   const contextJson = await buildProjectContextSnapshot(project);
   return callAiRaw({
     settings,
-    systemPrompt: `You are the context-aware Project Assistant inside Rexx OS.
+    systemPrompt: `You are the context-aware Project Assistant inside Cauldron.
 Rules:
 1. Base your answer strictly on the provided project context JSON.
 2. Clearly distinguish between CONFIRMED project requirements/client responses and UNCONFIRMED assumptions.

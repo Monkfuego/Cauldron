@@ -814,7 +814,7 @@ export const TestingLabPage: React.FC = () => {
             <div className="p-3.5 rounded bg-[var(--bg)] border border-[var(--border)] space-y-1.5">
               <div className="font-semibold">Built-in Postman v2.1 Import/Export</div>
               <p className="text-[var(--text-muted)]">
-                Export any collection from Postman Desktop/Web as <strong>Collection v2.1 JSON</strong> and click <strong>Import Postman v2.1</strong> above to test endpoints directly inside Rexx OS without CORS issues.
+                Export any collection from Postman Desktop/Web as <strong>Collection v2.1 JSON</strong> and click <strong>Import Postman v2.1</strong> above to test endpoints directly inside Cauldron without CORS issues.
               </p>
             </div>
             <div className="p-3.5 rounded bg-[var(--bg)] border border-[var(--border)] space-y-1.5">

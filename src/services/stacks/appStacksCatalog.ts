@@ -150,7 +150,7 @@ export const APP_STACKS_CATALOG: StackTemplate[] = [
     files: [
       {
         relative_path: "04_Development/Terraform/main.tf",
-        content: `terraform {\n  required_version = ">= 1.6.0"\n  required_providers {\n    aws = {\n      source  = "hashicorp/aws"\n      version = "~> 5.0"\n    }\n  }\n}\n\nvariable "project_slug" {\n  type    = string\n  default = "rexx-client-app"\n}\n\nresource "aws_s3_bucket" "assets" {\n  bucket = "\${var.project_slug}-assets"\n}\n`,
+        content: `terraform {\n  required_version = ">= 1.6.0"\n  required_providers {\n    aws = {\n      source  = "hashicorp/aws"\n      version = "~> 5.0"\n    }\n  }\n}\n\nvariable "project_slug" {\n  type    = string\n  default = "cauldron-client-app"\n}\n\nresource "aws_s3_bucket" "assets" {\n  bucket = "\${var.project_slug}-assets"\n}\n`,
       },
     ],
   },

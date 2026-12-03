@@ -939,7 +939,7 @@ trainer.save_model("./checkpoints/qwen-coder-qlora/final")
         relative_path: "06_AI_Agents/mcp_server.py",
         content: `from mcp.server.fastmcp import FastMCP
 
-mcp = FastMCP("rexx-project-tools")
+mcp = FastMCP("cauldron-project-tools")
 
 @mcp.tool()
 def estimate_cloud_cost(requests_per_month: int, avg_kb: int = 12) -> dict:
