@@ -30,6 +30,7 @@ export const HostingPortfolioPage: React.FC = () => {
   const selectedProjectId = storeProjectId ?? "";
   const setSelectedProjectId = (id: string) => setStoreProjectId(id || null);
   const [cliStatus, setCliStatus] = useState<Record<string, { installed: boolean; version: string }>>({});
+  const [hostingProvider, setHostingProvider] = useState<"aws" | "vercel">("aws");
   const [hostingOutput, setHostingOutput] = useState<{
     command_label: string;
     success: boolean;
@@ -145,6 +146,42 @@ export const HostingPortfolioPage: React.FC = () => {
     addToast({ type: "success", title: "Generated vercel.json in project folder" });
   };
 
+  const handleWriteAwsTemplate = async () => {
+    if (!selectedProject?.folder_path) {
+      addToast({ type: "warning", title: "Select a project with a local folder first" });
+      return;
+    }
+    const appSlug = slugify(selectedProject.name) || "cauldron-app";
+    const samTemplate = `AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: ${selectedProject.name} - AWS Primary Cloud Stack (Cauldron)
+
+Parameters:
+  AwsRegion:
+    Type: String
+    Default: ap-southeast-2
+
+Resources:
+  WebBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${appSlug}-\${AWS::AccountId}-\${AwsRegion}"
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+
+Outputs:
+  BucketName:
+    Value: !Ref WebBucket
+`;
+    await api.writeProjectFilesBatch(
+      selectedProject.folder_path,
+      [{ relative_path: "infra/aws-sam-template.yaml", content: samTemplate }],
+      false,
+    );
+    addToast({ type: "success", title: "Generated infra/aws-sam-template.yaml" });
+  };
+
   const handleSaveProfile = async () => {
     await api.updateAppSettings({ ...profile, portfolio_folder: portfolioFolder });
     addToast({ type: "success", title: "Portfolio profile saved" });
@@ -233,10 +270,10 @@ export const HostingPortfolioPage: React.FC = () => {
         <div>
           <h1 className="text-lg font-semibold text-[var(--text)] flex items-center gap-2">
             <Rocket className="w-4 h-4 text-[var(--primary)]" />
-            Hosting (Vercel) & Portfolio Control Center
+            AWS &amp; Multi-Cloud Hosting Control Center
           </h1>
           <p className="text-xs text-[var(--text-muted)]">
-            Manage Vercel deployments, generate hosting configs, and control your live portfolio site data from Rexx OS
+            Deploy to AWS (Primary Cloud), Vercel, Netlify, GCP, or OCI and sync your live portfolio from Cauldron
           </p>
         </div>
         <Button size="sm" variant="outline" onClick={loadAll}>
@@ -256,7 +293,7 @@ export const HostingPortfolioPage: React.FC = () => {
           }`}
         >
           <Cloud className="w-3.5 h-3.5" />
-          1. Vercel & Hosting Deployments
+          1. AWS &amp; Cloud Deployments
         </button>
         <button
           onClick={() => setTab("portfolio")}
@@ -271,11 +308,12 @@ export const HostingPortfolioPage: React.FC = () => {
         </button>
       </div>
 
-      {/* TAB 1: VERCEL & HOSTING */}
+      {/* TAB 1: AWS & MULTI-CLOUD HOSTING */}
       {tab === "hosting" && (
         <div className="space-y-4">
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
             {[
+              { name: "AWS CLI (Primary)", key: "aws", logo: "aws", install: "winget install Amazon.AWSCLI" },
               { name: "Vercel CLI", key: "vercel", logo: "vercel", install: "npm i -g vercel" },
               { name: "Netlify CLI", key: "netlify", logo: "netlify", install: "npm i -g netlify-cli" },
               { name: "GCP gcloud", key: "gcloud", logo: "gcp", install: "Google Cloud SDK" },
@@ -309,37 +347,79 @@ export const HostingPortfolioPage: React.FC = () => {
                   {projects.length === 0 && <option value="">No projects yet</option>}
                   {projects.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.name} {p.folder_path ? `(${p.folder_path})` : "(No disk folder)"}
+                      {p.name} {p.folder_path ? `(${p.folder_path.replace(/^\\\\\?\\/, "")})` : "(No disk folder)"}
                     </option>
                   ))}
                 </Select>
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={handleWriteVercelJson} disabled={!selectedProject?.folder_path}>
-                  Generate vercel.json
-                </Button>
-                <Button size="sm" variant="secondary" disabled={runningCmd} onClick={() => runHosting("vercel", "whoami", selectedProject?.folder_path || "")}>
-                  vercel whoami
-                </Button>
-                <Button size="sm" variant="secondary" disabled={runningCmd || !selectedProject?.folder_path} onClick={() => runHosting("vercel", "ls", selectedProject?.folder_path || "")}>
-                  vercel ls
-                </Button>
-                <Button
-                  size="sm"
-                  disabled={runningCmd || !selectedProject?.folder_path}
-                  onClick={() =>
-                    openConfirm({
-                      title: `Deploy "${selectedProject?.name}" to Vercel Production?`,
-                      description: `This will run "vercel --prod --yes" inside ${selectedProject?.folder_path}.`,
-                      confirmLabel: "Deploy to Production",
-                      onConfirm: () => runHosting("vercel", "deploy_prod", selectedProject?.folder_path || ""),
-                    })
-                  }
+              <div className="w-48">
+                <label className="block font-medium mb-1">Cloud Provider</label>
+                <Select
+                  value={hostingProvider}
+                  onChange={(e) => setHostingProvider(e.target.value as "aws" | "vercel")}
                 >
-                  <Rocket className="w-3.5 h-3.5" />
-                  Deploy to Vercel (--prod)
-                </Button>
+                  <option value="aws">AWS (Primary · Recommended)</option>
+                  <option value="vercel">Vercel</option>
+                </Select>
               </div>
+              {hostingProvider === "aws" ? (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={handleWriteAwsTemplate} disabled={!selectedProject?.folder_path}>
+                    Generate AWS SAM Template
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={runningCmd} onClick={() => runHosting("aws", "whoami", selectedProject?.folder_path || "")}>
+                    aws sts whoami
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={runningCmd} onClick={() => runHosting("aws", "s3_ls", selectedProject?.folder_path || "")}>
+                    aws s3 ls
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={runningCmd} onClick={() => runHosting("aws", "ecs_ls", selectedProject?.folder_path || "")}>
+                    aws ecs clusters
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={runningCmd || !selectedProject?.folder_path}
+                    onClick={() =>
+                      openConfirm({
+                        title: `Deploy "${selectedProject?.name}" to AWS (SAM)?`,
+                        description: `This will run "sam deploy --no-confirm-changeset" inside ${selectedProject?.folder_path?.replace(/^\\\\\?\\/, "")}.`,
+                        confirmLabel: "Deploy to AWS",
+                        onConfirm: () => runHosting("aws", "sam_deploy", selectedProject?.folder_path || ""),
+                      })
+                    }
+                  >
+                    <Rocket className="w-3.5 h-3.5" />
+                    Deploy to AWS
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-wrap gap-2">
+                  <Button size="sm" variant="outline" onClick={handleWriteVercelJson} disabled={!selectedProject?.folder_path}>
+                    Generate vercel.json
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={runningCmd} onClick={() => runHosting("vercel", "whoami", selectedProject?.folder_path || "")}>
+                    vercel whoami
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={runningCmd || !selectedProject?.folder_path} onClick={() => runHosting("vercel", "ls", selectedProject?.folder_path || "")}>
+                    vercel ls
+                  </Button>
+                  <Button
+                    size="sm"
+                    disabled={runningCmd || !selectedProject?.folder_path}
+                    onClick={() =>
+                      openConfirm({
+                        title: `Deploy "${selectedProject?.name}" to Vercel Production?`,
+                        description: `This will run "vercel --prod --yes" inside ${selectedProject?.folder_path?.replace(/^\\\\\?\\/, "")}.`,
+                        confirmLabel: "Deploy to Production",
+                        onConfirm: () => runHosting("vercel", "deploy_prod", selectedProject?.folder_path || ""),
+                      })
+                    }
+                  >
+                    <Rocket className="w-3.5 h-3.5" />
+                    Deploy to Vercel (--prod)
+                  </Button>
+                </div>
+              )}
             </div>
 
             {hostingOutput && (

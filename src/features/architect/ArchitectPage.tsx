@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   AlertTriangle,
@@ -58,9 +58,15 @@ import {
   saveWizardSessions,
   type WizardStoredSession,
 } from "@/services/ai/wizardSessionsService";
-import { CODE_STUDIO_MODEL_OPTIONS } from "@/services/coding/codeStudioHelper";
+import {
+  CODE_STUDIO_MODEL_OPTIONS,
+  isNonChatModel,
+  pickFallbackModel,
+  type CodeStudioModelOption,
+} from "@/services/coding/codeStudioHelper";
 import { highlightCodeTokens } from "@/services/coding/syntaxHighlight";
 import { WizardRichMessage } from "@/features/architect/WizardRichMessage";
+import { ModelFallbackPrompt, type PendingModelFallbackState } from "@/components/ui/ModelFallbackPrompt";
 import {
   formatTokenCount,
   getModelContextLimit,
@@ -128,6 +134,7 @@ export const ArchitectPage: React.FC = () => {
   const [showEventLog, setShowEventLog] = useState(false);
   const [pendingClarifications, setPendingClarifications] = useState<WizardClarification[]>([]);
   const [clarifyMode, setClarifyMode] = useState<"clarify" | "build">("clarify");
+  const [pendingModelFallback, setPendingModelFallback] = useState<PendingModelFallbackState | null>(null);
   const [showRunSettings, setShowRunSettings] = useState(false);
   const [showSessionsRail, setShowSessionsRail] = useState(true);
   const [projectsList, setProjectsList] = useState<Project[]>([]);
@@ -182,15 +189,66 @@ export const ArchitectPage: React.FC = () => {
   const [installingLlama, setInstallingLlama] = useState(false);
   const [listening, setListening] = useState(false);
   const [speakReplies, setSpeakReplies] = useState(false);
-  const recognitionRef = useRef<{ stop: () => void } | null>(null);
+  const speakRepliesRef = useRef(false);
+  const voiceActiveRef = useRef(false);
+  const voiceAudioRef = useRef<HTMLAudioElement | null>(null);
+  const recognitionRef = useRef<{ stop: () => void; abort?: () => void } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
+  const stopSpeaking = useCallback(() => {
+    if (voiceAudioRef.current) {
+      try {
+        voiceAudioRef.current.pause();
+        voiceAudioRef.current.src = "";
+      } catch {
+        // Ignore audio cleanup errors
+      }
+      voiceAudioRef.current = null;
+    }
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // Ignore TTS cancel errors
+      }
+    }
+  }, []);
+
+  const stopSpeechInput = useCallback(() => {
+    voiceActiveRef.current = false;
+    const rec = recognitionRef.current;
+    recognitionRef.current = null;
+    if (rec) {
+      try {
+        if (typeof rec.abort === "function") rec.abort();
+        else rec.stop();
+      } catch {
+        // Ignore recognition stop errors
+      }
+    }
+    setListening(false);
+  }, []);
+
+  useEffect(() => {
+    speakRepliesRef.current = speakReplies;
+    if (!speakReplies) {
+      stopSpeaking();
+    }
+  }, [speakReplies, stopSpeaking]);
+
+  useEffect(() => {
+    return () => {
+      stopSpeechInput();
+      stopSpeaking();
+    };
+  }, [stopSpeechInput, stopSpeaking]);
+
   const toggleSpeechInput = () => {
-    if (listening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setListening(false);
+    if (listening || voiceActiveRef.current) {
+      stopSpeechInput();
       return;
     }
+    stopSpeaking();
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => unknown; webkitSpeechRecognition?: new () => unknown })
         .SpeechRecognition ||
@@ -214,22 +272,30 @@ export const ArchitectPage: React.FC = () => {
         onend: () => void;
         start: () => void;
         stop: () => void;
+        abort?: () => void;
       };
-      rec.continuous = true;
+      // Automatic utterance mode (like Antigravity): stops cleanly when you finish speaking, never re-injects sent text
+      rec.continuous = false;
       rec.interimResults = true;
       rec.lang = "en-US";
+      voiceActiveRef.current = true;
       rec.onresult = (ev) => {
+        if (!voiceActiveRef.current) return;
         let transcript = "";
         for (let i = 0; i < ev.results.length; i++) {
           transcript += ev.results[i][0]?.transcript ?? "";
         }
-        if (transcript.trim()) {
-          setRawRequest(baseText ? `${baseText} ${transcript.trim()}` : transcript.trim());
+        const clean = transcript.trim();
+        if (clean) {
+          setRawRequest(baseText ? `${baseText} ${clean}` : clean);
         }
       };
       rec.onerror = (ev) => {
+        voiceActiveRef.current = false;
+        recognitionRef.current = null;
         setListening(false);
         const errCode = ev?.error || "unknown";
+        if (errCode === "aborted" || errCode === "no-speech") return;
         addToast({
           type: "warning",
           title: `Voice input stopped (${errCode})`,
@@ -241,22 +307,69 @@ export const ArchitectPage: React.FC = () => {
                 : "Try clicking the mic again.",
         });
       };
-      rec.onend = () => setListening(false);
+      rec.onend = () => {
+        voiceActiveRef.current = false;
+        recognitionRef.current = null;
+        setListening(false);
+      };
       recognitionRef.current = rec;
       rec.start();
       setListening(true);
     } catch (err) {
+      voiceActiveRef.current = false;
+      recognitionRef.current = null;
       setListening(false);
       addToast({ type: "warning", title: "Could not start microphone", description: String(err) });
     }
   };
 
-  const speakText = (text: string) => {
-    if (!speakReplies || typeof window === "undefined" || !("speechSynthesis" in window)) return;
+  const speakText = async (text: string) => {
+    if (!speakRepliesRef.current || typeof window === "undefined") return;
+    stopSpeaking();
+    const spoken = text
+      .replace(/```[\s\S]*?```/g, " ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/https?:\/\/\S+/g, " ")
+      .replace(/[*_#>|]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 320);
+    if (!spoken) return;
+
+    // Prefer local open-source Kokoro neural TTS server if running (localhost:8880)
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 1400);
+      const kokoroRes = await fetch("http://localhost:8880/v1/audio/speech", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ model: "kokoro", input: spoken, voice: "af_heart", response_format: "mp3" }),
+        signal: ctrl.signal,
+      });
+      clearTimeout(timer);
+      if (kokoroRes.ok && speakRepliesRef.current) {
+        const blob = await kokoroRes.blob();
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        voiceAudioRef.current = audio;
+        audio.onended = () => URL.revokeObjectURL(url);
+        await audio.play();
+        return;
+      }
+    } catch {
+      // Kokoro not running locally; fall back cleanly to best neural WebView voice
+    }
+
+    if (!speakRepliesRef.current || !("speechSynthesis" in window)) return;
     try {
       window.speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text.slice(0, 350));
-      u.rate = 1.05;
+      const u = new SpeechSynthesisUtterance(spoken);
+      const voices = window.speechSynthesis.getVoices();
+      const natural =
+        voices.find((v) => /natural|neural|aria|jenny|ava|samantha|google us english/i.test(v.name)) ??
+        voices.find((v) => /^en/i.test(v.lang));
+      if (natural) u.voice = natural;
+      u.rate = 1.02;
       window.speechSynthesis.speak(u);
     } catch {
       // Ignore TTS errors
@@ -264,9 +377,20 @@ export const ArchitectPage: React.FC = () => {
   };
 
   useEffect(() => {
-    api.listProjects().then(setProjectsList).catch(() => {});
-    void loadWizardSessions().then(setStoredSessions);
-  }, [createdProjectId]);
+    api
+      .listProjects()
+      .then((list) => {
+        setProjectsList(list);
+        const live = useAppStore.getState().wizardSession;
+        if (live.createdProjectId && !list.some((p) => p.id === live.createdProjectId)) {
+          setWizardSession({ createdProjectId: null, createdFolderPath: "", projectName: "" });
+        }
+      })
+      .catch(() => {});
+    void loadWizardSessions().then((list) =>
+      setStoredSessions(list.filter((s) => Array.isArray(s.turns) && s.turns.length > 0)),
+    );
+  }, [createdProjectId, useAppStore.getState().refreshCounter]);
 
   useEffect(() => {
     if (turns.length === 0) return;
@@ -303,8 +427,6 @@ export const ArchitectPage: React.FC = () => {
     const fallbackProj =
       proj ??
       projectsList.find((p) => p.id === (createdProjectId || useAppStore.getState().selectedProjectId));
-    const pid = fallbackProj?.id || "general";
-    const pName = fallbackProj?.name || "General Workspace";
     const folder = fallbackProj?.folder_path || "";
 
     resetWizardSession();
@@ -320,23 +442,7 @@ export const ArchitectPage: React.FC = () => {
       createdFolderPath: folder,
       projectName: fallbackProj ? fallbackProj.name : "",
     });
-
-    const newSess: WizardStoredSession = {
-      id: newId,
-      projectId: pid,
-      projectName: pName,
-      title: "New Chat",
-      updatedAt: new Date().toISOString(),
-      folderPath: folder,
-      turns: [],
-      plan: null,
-      toolTraces: [],
-    };
-    setStoredSessions((prev) => {
-      const next = [newSess, ...prev];
-      void saveWizardSessions(next);
-      return next;
-    });
+    // Empty drafts are not added to stored history until the user sends the first message
   };
 
   const loadStoredSession = (sess: WizardStoredSession) => {
@@ -362,13 +468,45 @@ export const ArchitectPage: React.FC = () => {
 
   const deleteStoredSession = (sessId: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setStoredSessions((prev) => {
-      const next = prev.filter((s) => s.id !== sessId);
-      void saveWizardSessions(next);
-      return next;
+    const target = storedSessions.find((s) => s.id === sessId);
+    openConfirm({
+      title: "Delete conversation?",
+      description: `Remove "${target?.title || "this chat"}" from Blue Wizard history? This cannot be undone.`,
+      confirmLabel: "Delete",
+      variant: "danger",
+      onConfirm: () => {
+        setStoredSessions((prev) => {
+          const next = prev.filter((s) => s.id !== sessId);
+          void saveWizardSessions(next);
+          return next;
+        });
+        if (sessId === activeSessionId) {
+          startNewSessionForProject();
+        }
+        addToast({ type: "info", title: "Conversation deleted" });
+      },
     });
-    if (sessId === activeSessionId) {
-      startNewSessionForProject();
+  };
+
+  const handleOpenFolderAsProject = async () => {
+    try {
+      const picked = await open({ directory: true, title: "Open Project Folder" });
+      if (typeof picked !== "string" || !picked) return;
+      const folderName = picked.split(/[\\/]/).filter(Boolean).pop() || "Opened Project";
+      const proj = await api.createProject({
+        name: folderName,
+        description: `Opened workspace folder: ${picked}`,
+        status: "Active",
+        priority: "Medium",
+        folder_path: picked,
+        category_ids: [],
+      });
+      setSelectedProjectId(proj.id);
+      triggerRefresh();
+      startNewSessionForProject(proj);
+      addToast({ type: "success", title: "Opened workspace", description: folderName });
+    } catch (err) {
+      addToast({ type: "error", title: "Could not open folder", description: String(err) });
     }
   };
 
@@ -436,6 +574,7 @@ export const ArchitectPage: React.FC = () => {
     const seen = new Set<string>();
 
     const pushModel = (item: (typeof CODE_STUDIO_MODEL_OPTIONS)[number]) => {
+      if (isNonChatModel(item.model)) return;
       const key = `${item.provider}:${item.model.toLowerCase()}`;
       if (seen.has(key)) return;
       seen.add(key);
@@ -580,7 +719,14 @@ export const ArchitectPage: React.FC = () => {
     }
   };
 
-  const handleRun = async (overridePrompt?: string, overrideAttachments?: WizardAttachment[]) => {
+  const handleRun = async (
+    overridePrompt?: string,
+    overrideAttachments?: WizardAttachment[],
+    overrideModel?: CodeStudioModelOption,
+  ) => {
+    stopSpeechInput();
+    stopSpeaking();
+    const modelToUse = overrideModel ?? activeModel;
     const rawText = (overridePrompt ?? rawRequest).trim();
     const activeAtts = overrideAttachments ?? attachments;
     if (!rawText && activeAtts.length === 0) return;
@@ -601,7 +747,7 @@ export const ArchitectPage: React.FC = () => {
       return;
     }
 
-    if (!activeModel) {
+    if (!modelToUse) {
       addToast({
         type: "warning",
         title: "No configured AI model",
@@ -668,9 +814,9 @@ export const ArchitectPage: React.FC = () => {
     try {
 
       const outcome = await runBlueWizardAgentTurn({
-        provider: activeModel.provider,
-        model: activeModel.model,
-        baseUrl: activeModel.baseUrl,
+        provider: modelToUse.provider,
+        model: modelToUse.model,
+        baseUrl: modelToUse.baseUrl,
         rawPrompt: promptWithAttachments,
         mode,
         historySummary,
@@ -763,18 +909,25 @@ export const ArchitectPage: React.FC = () => {
       setPendingClarifications(result.clarifying_questions ?? []);
       setClarifyMode("build");
       const liveWs = useAppStore.getState().wizardSession;
-      const sameProject =
-        liveWs.createdProjectId &&
-        liveWs.projectName.trim().toLowerCase() === result.project_name.trim().toLowerCase();
+      const activeStoreProjectId = useAppStore.getState().selectedProjectId;
+      const matchedActiveProject = projectsList.find(
+        (p) => p.id === (liveWs.createdProjectId || activeStoreProjectId),
+      );
+      const keepActiveProject = Boolean(
+        liveWs.createdProjectId ||
+          (matchedActiveProject &&
+            (matchedActiveProject.folder_path ||
+              matchedActiveProject.name.trim().toLowerCase() === result.project_name.trim().toLowerCase())),
+      );
       setWizardSession({
         plan: result,
         spells: result.spells,
-        projectName: result.project_name,
+        projectName: keepActiveProject && matchedActiveProject ? matchedActiveProject.name : result.project_name,
         clientName: result.client_name,
         clientCompany: result.client_company,
         budgetVal: String(result.cost_budget.estimated_project_value || 0),
-        createdProjectId: sameProject ? liveWs.createdProjectId : null,
-        createdFolderPath: sameProject ? liveWs.createdFolderPath : "",
+        createdProjectId: keepActiveProject ? (liveWs.createdProjectId || matchedActiveProject?.id || null) : null,
+        createdFolderPath: keepActiveProject ? (liveWs.createdFolderPath || matchedActiveProject?.folder_path || "") : "",
         sessionTokensUsed: sessionTokensUsed + (result.tokens_used || 0),
         turns: [...nextTurns, { id: crypto.randomUUID(), role: "assistant", text: result.summary, plan: result }],
         running: false,
@@ -795,117 +948,30 @@ export const ArchitectPage: React.FC = () => {
           errStr
         );
 
-      if (isModelUnavailable && activeModel) {
-        const liveForProvider = providerLiveModels[activeModel.provider] ?? [];
-        const fallback =
-          availableModels.find(
-            (m) =>
-              m.id !== activeModel.id &&
-              m.provider === activeModel.provider &&
-              (liveForProvider.length === 0 || liveForProvider.includes(m.model))
-          ) ?? availableModels.find((m) => m.id !== activeModel.id);
+      if (isModelUnavailable && modelToUse) {
+        const fallback = pickFallbackModel(availableModels, modelToUse, configuredProviders);
 
-        if (fallback) {
-          setSelectedModelId(fallback.id);
-          addToast({
-            type: "warning",
-            title: `${activeModel.label} not available on this API key`,
-            description: `Switched to ${fallback.label}`,
-          });
-          try {
-            const retryOutcome = await runBlueWizardAgentTurn({
-              provider: fallback.provider,
-              model: fallback.model,
-              baseUrl: fallback.baseUrl,
-              rawPrompt: promptWithAttachments,
-              mode,
-              historySummary,
-              activeProjectId: createdProjectId ?? useAppStore.getState().selectedProjectId,
-              activeFolderPath: createdFolderPath,
-              allowInternet: true,
-              allowLiveContext: true,
-              useCache,
-              localLlamaModel: llamaReady ? localLlamaModel : undefined,
-              images: visionImages.length > 0 ? visionImages : undefined,
-              onEvent: (ev) => setEventLog((prev) => [...prev.slice(-49), ev]),
-              onToolTrace: (tr) => {
-                setToolTraces((prev) => {
-                  const idx = prev.findIndex((x) => x.id === tr.id);
-                  if (idx >= 0) {
-                    const copy = [...prev];
-                    copy[idx] = tr;
-                    return copy;
-                  }
-                  return [...prev, tr];
-                });
-              },
-            });
-            if (retryOutcome.kind === "chat") {
-              setWizardSession({
-                turns: [...nextTurns, { id: crypto.randomUUID(), role: "assistant", text: retryOutcome.reply }],
-                sessionTokensUsed: sessionTokensUsed + (retryOutcome.tokens_used || 0),
-                running: false,
-                activeWorker: "",
-                activeStatusText: "",
-              });
-              return;
-            }
-            if (retryOutcome.kind === "clarify") {
-              setPendingClarifications(retryOutcome.questions);
-              setClarifyMode("clarify");
-              setWizardSession({
-                turns: [...nextTurns, { id: crypto.randomUUID(), role: "assistant", text: retryOutcome.reply }],
-                sessionTokensUsed: sessionTokensUsed + (retryOutcome.tokens_used || 0),
-                running: false,
-                activeWorker: "",
-                activeStatusText: "",
-              });
-              return;
-            }
-            const retryPlan = retryOutcome.plan;
-            setPendingClarifications(retryPlan.clarifying_questions ?? []);
-            setClarifyMode("build");
-            setWizardSession({
-              plan: retryPlan,
-              spells: retryPlan.spells,
-              projectName: retryPlan.project_name,
-              clientName: retryPlan.client_name,
-              clientCompany: retryPlan.client_company,
-              budgetVal: String(retryPlan.cost_budget.estimated_project_value || 0),
-              sessionTokensUsed: sessionTokensUsed + (retryPlan.tokens_used || 0),
-              turns: [...nextTurns, { id: crypto.randomUUID(), role: "assistant", text: retryPlan.summary, plan: retryPlan }],
-              running: false,
-              activeWorker: "",
-              activeStatusText: "",
-            });
-            return;
-          } catch {
-            // Fall through cleanly without raw error dump
-          }
-        } else {
-          setWizardSession({
-            turns: [
-              ...useAppStore.getState().wizardSession.turns,
-              {
-                id: crypto.randomUUID(),
-                role: "assistant",
-                text: `Error: ${activeModel.label} is not available on this API key. Choose another model in Run settings and retry.`,
-                timestamp: new Date().toISOString(),
-                isError: true,
-                retryPrompt: rawText,
-              },
-            ],
-            running: false,
-            activeWorker: "",
-            activeStatusText: "",
-          });
-          addToast({
-            type: "warning",
-            title: `${activeModel.label} is not available on this API key`,
-            description: "Choose an available model from Run settings.",
-          });
-          return;
-        }
+        setPendingModelFallback({
+          requestedModel: modelToUse,
+          fallbackModel: fallback,
+          userPrompt: rawText,
+          step: fallback ? "ask" : "setup",
+        });
+        setWizardSession({
+          turns: [
+            ...useAppStore.getState().wizardSession.turns,
+            {
+              id: crypto.randomUUID(),
+              role: "assistant",
+              text: `${modelToUse.label} is not available right now. Use the prompt below to choose whether you need this model or want to answer with ${fallback?.label ?? "an available model"}.`,
+              timestamp: new Date().toISOString(),
+            },
+          ],
+          running: false,
+          activeWorker: "",
+          activeStatusText: "",
+        });
+        return;
       }
 
       setWizardSession({
@@ -952,12 +1018,13 @@ export const ArchitectPage: React.FC = () => {
     setCreatingProject(true);
     setWizardSession({ activeWorker: "Architect Worker", activeStatusText: "Initializing project & folder..." });
     try {
-      // Reuse existing project with the same name instead of creating duplicates
+      // Reuse active project or existing project with the same normalized name instead of creating duplicates
       const existingProjects = await api.listProjects().catch(() => []);
+      const activeStoreId = useAppStore.getState().selectedProjectId;
       const normalizedTarget = live.projectName.trim().toLowerCase();
-      const duplicateMatch = existingProjects.find(
-        (p) => p.name.trim().toLowerCase() === normalizedTarget,
-      );
+      const duplicateMatch =
+        (activeStoreId ? existingProjects.find((p) => p.id === activeStoreId) : undefined) ??
+        existingProjects.find((p) => p.name.trim().toLowerCase() === normalizedTarget);
       if (duplicateMatch) {
         let folderPath = duplicateMatch.folder_path || "";
         if (!folderPath) {
@@ -1233,30 +1300,78 @@ export const ArchitectPage: React.FC = () => {
       {/* LEFT: Antigravity-style Project-Wise Chat Sessions */}
       {showSessionsRail && (
         <aside className="w-60 border-r border-[var(--border)] bg-[var(--surface)]/60 flex flex-col shrink-0 overflow-hidden">
-          <div className="h-11 px-3 border-b border-[var(--border)] flex items-center justify-between shrink-0">
-            <span className="text-xs font-semibold text-[var(--text)]">Projects</span>
+          <div className="p-2.5 border-b border-[var(--border)] space-y-1.5 shrink-0">
             <button
               type="button"
               onClick={() => startNewSessionForProject()}
-              className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
-              title="New general session"
+              className="w-full px-2.5 py-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg)] hover:border-[var(--primary)]/50 text-xs font-medium text-[var(--text)] flex items-center gap-2 cursor-pointer transition-colors"
             >
-              <MessageSquarePlus className="w-3.5 h-3.5" />
+              <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--primary)]" />
+              <span>New Conversation</span>
+            </button>
+            <div className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
+              <button
+                type="button"
+                onClick={() => useAppStore.getState().navigate("playbooks")}
+                className="flex-1 px-2 py-1 rounded hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] text-left truncate cursor-pointer"
+                title="Open Playbooks & Automations"
+              >
+                Automations
+              </button>
+              <button
+                type="button"
+                onClick={() => useAppStore.getState().navigate("settings")}
+                className="flex-1 px-2 py-1 rounded hover:bg-[var(--surface-elevated)] hover:text-[var(--text)] text-left truncate cursor-pointer"
+                title="Open Customizations & Providers"
+              >
+                Customizations
+              </button>
+            </div>
+          </div>
+          <div className="h-9 px-3 border-b border-[var(--border)] flex items-center justify-between shrink-0">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">Projects</span>
+            <button
+              type="button"
+              onClick={() => void handleOpenFolderAsProject()}
+              className="p-1 text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+              title="Open Local Project Folder"
+            >
+              <FolderPlus className="w-3.5 h-3.5" />
             </button>
           </div>
           <div className="flex-1 overflow-y-auto p-2 space-y-3 text-xs">
             {(() => {
+              // Merge duplicate legacy projects with the same normalized name under one sidebar folder
               const groups = new Map<string, { project?: Project; name: string; sessions: WizardStoredSession[] }>();
+              const idToGroupKey = new Map<string, string>();
               for (const p of projectsList) {
-                groups.set(p.id, { project: p, name: p.name, sessions: [] });
+                const nameKey = `name:${p.name.trim().toLowerCase() || p.id}`;
+                idToGroupKey.set(p.id, nameKey);
+                const cur = groups.get(nameKey);
+                if (!cur) {
+                  groups.set(nameKey, { project: p, name: p.name, sessions: [] });
+                } else if (!cur.project?.folder_path && p.folder_path) {
+                  cur.project = p;
+                }
               }
               for (const s of storedSessions) {
-                const key = s.projectId || "general";
+                if (!s.turns || s.turns.length === 0) continue;
+                const mappedById = s.projectId ? idToGroupKey.get(s.projectId) : undefined;
+                const isExplicitGeneral =
+                  !s.projectId || s.projectId === "general" || s.projectName === "General Workspace";
+                const mappedByName =
+                  !isExplicitGeneral && s.projectName ? `name:${s.projectName.trim().toLowerCase()}` : undefined;
+                const key = isExplicitGeneral
+                  ? "general"
+                  : mappedById ?? (mappedByName && groups.has(mappedByName) ? mappedByName : "general");
                 const existing = groups.get(key);
                 if (existing) {
                   existing.sessions.push(s);
                 } else {
-                  groups.set(key, { name: s.projectName || "General Workspace", sessions: [s] });
+                  groups.set(key, {
+                    name: key === "general" ? "General Workspace" : s.projectName || "General Workspace",
+                    sessions: [s],
+                  });
                 }
               }
               const entries = Array.from(groups.entries()).filter(
@@ -1931,6 +2046,26 @@ export const ArchitectPage: React.FC = () => {
               </div>
             )}
 
+            {pendingModelFallback && (
+              <ModelFallbackPrompt
+                state={pendingModelFallback}
+                onYesNeedModel={() =>
+                  setPendingModelFallback((prev) => (prev ? { ...prev, step: "setup" } : null))
+                }
+                onNoUseFallback={() => {
+                  const fb = pendingModelFallback.fallbackModel;
+                  const retryText = pendingModelFallback.userPrompt;
+                  setPendingModelFallback(null);
+                  if (fb) {
+                    setSelectedModelId(fb.id);
+                    void handleRun(retryText, undefined, fb);
+                  }
+                }}
+                onOpenSettings={() => useAppStore.getState().navigate("settings")}
+                onDismiss={() => setPendingModelFallback(null)}
+              />
+            )}
+
             <div ref={endRef} />
           </div>
         </div>
@@ -2234,8 +2369,9 @@ export const ArchitectPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     const next = !speakReplies;
+                    speakRepliesRef.current = next;
                     setSpeakReplies(next);
-                    if (!next && "speechSynthesis" in window) window.speechSynthesis.cancel();
+                    if (!next) stopSpeaking();
                   }}
                   className={`p-1.5 border cursor-pointer ${
                     speakReplies

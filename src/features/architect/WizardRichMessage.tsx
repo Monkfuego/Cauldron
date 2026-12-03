@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useState } from "react";
+import React, { useEffect, useId, useMemo, useState } from "react";
 import {
   AlertCircle,
   ArrowUpRight,
@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { api } from "@/services/api";
 import { highlightCodeTokens } from "@/services/coding/syntaxHighlight";
+import { buildLivePreviewHtml, buildMultiFileReactPreviewHtml } from "@/services/coding/frontendStudioCatalog";
 import { useAppStore } from "@/stores/useAppStore";
 import {
   deleteImageJob,
@@ -794,9 +795,9 @@ function ImageJobCard({
   };
 
   return (
-    <div className="my-3 overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] shadow-lg">
+    <div className="my-3 w-full max-w-lg overflow-hidden rounded-2xl bg-[var(--surface)] shadow-md">
       {status === "queued" || status === "running" ? (
-        <div className="relative aspect-[4/3] w-full max-w-[440px] overflow-hidden bg-[var(--surface-elevated)]">
+        <div className="relative aspect-[4/3] w-full overflow-hidden bg-[var(--surface-elevated)]">
           <div
             className="absolute inset-0 animate-pulse"
             style={{
@@ -807,15 +808,15 @@ function ImageJobCard({
             }}
           />
           <div className="relative z-10 flex h-full flex-col items-center justify-center gap-3 px-6 text-center backdrop-blur-md">
-            <div className="flex h-11 w-11 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface)]/80 shadow-inner">
+            <div className="flex h-11 w-11 items-center justify-center rounded-full bg-[var(--surface)]/80 shadow-inner">
               <Loader2 className="h-5 w-5 animate-spin text-[var(--primary)]" />
             </div>
-            <div className="space-y-1">
+            <div className="space-y-1.5 flex flex-col items-center">
               <div className="flex items-center justify-center gap-1.5 text-xs font-medium text-[var(--text)]">
                 <Sparkles className="h-3.5 w-3.5 text-[var(--primary)]" />
                 <span>{status === "queued" ? "Queued in image worker..." : "Generating image in background..."}</span>
               </div>
-              <p className="line-clamp-2 max-w-[320px] text-[11px] text-[var(--text-muted)]">
+              <p className="line-clamp-2 max-w-[340px] text-[11px] text-[var(--text-muted)] text-center">
                 {promptText}
               </p>
               <p className="text-[10px] text-[var(--text-muted)] opacity-80">
@@ -825,15 +826,15 @@ function ImageJobCard({
           </div>
         </div>
       ) : status === "done" && job?.dataUrl ? (
-        <div className="space-y-2 p-2.5">
-          <div className="overflow-hidden rounded-xl border border-[var(--border)] bg-[var(--bg)]">
+        <div className="space-y-2.5 p-3">
+          <div className="overflow-hidden rounded-xl bg-[var(--bg)] flex items-center justify-center">
             <img
               src={job.dataUrl}
               alt={promptText}
               className="max-h-[420px] w-full object-contain"
             />
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+          <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
             <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]">
               <ImageIcon className="h-3.5 w-3.5 shrink-0 text-[var(--primary)]" />
               <span className="truncate font-mono text-[10px] text-[var(--text)]">
@@ -920,6 +921,121 @@ function ImageJobCard({
   );
 }
 
+function isInteractiveArtifactBlock(lang: string, code: string): "html" | "react" | null {
+  const low = lang.toLowerCase();
+  if (low === "html" || low === "htm" || low === "svg" || low === "playground" || low === "game") {
+    return "html";
+  }
+  if (
+    (low === "tsx" || low === "jsx" || low === "react") &&
+    /export\s+default\s+|function\s+[A-Z]\w*|const\s+[A-Z]\w*\s*=/.test(code)
+  ) {
+    return "react";
+  }
+  return null;
+}
+
+function InteractiveArtifactCard({
+  kind,
+  lang,
+  code,
+}: {
+  kind: "html" | "react";
+  lang: string;
+  code: string;
+}) {
+  const [tab, setTab] = useState<"preview" | "code">("preview");
+  const [reloadKey, setReloadKey] = useState(0);
+  const [expanded, setExpanded] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  const srcDoc = useMemo(() => {
+    if (kind === "react") {
+      return buildMultiFileReactPreviewHtml({ "src/App.tsx": code }, false);
+    }
+    return buildLivePreviewHtml(code, false);
+  }, [kind, code]);
+
+  return (
+    <div className="my-2.5 overflow-hidden rounded-xl bg-[var(--surface)] shadow-sm">
+      <div className="flex items-center justify-between gap-2 px-3 py-1.5 bg-[var(--surface-elevated)]/70 text-[11px]">
+        <div className="flex items-center gap-1.5">
+          <span className="font-medium text-[var(--text)]">
+            {kind === "react" ? "Interactive React Sandbox" : "Interactive Preview"}
+          </span>
+          <span className="text-[10px] font-mono text-[var(--text-muted)]">({lang || kind})</span>
+        </div>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setTab("preview")}
+            className={`px-2 py-0.5 rounded-md text-[10px] font-medium cursor-pointer transition-colors ${
+              tab === "preview"
+                ? "bg-[var(--primary)]/15 text-[var(--text)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            Preview
+          </button>
+          <button
+            type="button"
+            onClick={() => setTab("code")}
+            className={`px-2 py-0.5 rounded-md text-[10px] font-medium cursor-pointer transition-colors ${
+              tab === "code"
+                ? "bg-[var(--primary)]/15 text-[var(--text)]"
+                : "text-[var(--text-muted)] hover:text-[var(--text)]"
+            }`}
+          >
+            Code
+          </button>
+          <button
+            type="button"
+            onClick={() => setReloadKey((k) => k + 1)}
+            className="px-1.5 py-0.5 rounded-md text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            title="Restart sandbox"
+          >
+            Restart
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded((e) => !e)}
+            className="px-1.5 py-0.5 rounded-md text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+            title="Toggle height"
+          >
+            {expanded ? "Compact" : "Expand"}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void navigator.clipboard.writeText(code);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md text-[10px] text-[var(--text-muted)] hover:text-[var(--text)] cursor-pointer"
+          >
+            {copied ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+            <span>{copied ? "Copied" : "Copy"}</span>
+          </button>
+        </div>
+      </div>
+
+      {tab === "preview" ? (
+        <iframe
+          key={reloadKey}
+          srcDoc={srcDoc}
+          sandbox="allow-scripts allow-forms"
+          title="Inline Interactive Chat Sandbox"
+          className={`w-full border-0 bg-white ${expanded ? "h-[540px]" : "h-[380px]"}`}
+        />
+      ) : (
+        <pre className="p-3 overflow-x-auto text-[11px] font-mono text-[var(--text)] leading-relaxed max-h-[380px]">
+          {code}
+        </pre>
+      )}
+    </div>
+  );
+}
+
 export const WizardRichMessage: React.FC<WizardRichMessageProps> = ({
   text,
   workspaceFolder,
@@ -990,6 +1106,11 @@ export const WizardRichMessage: React.FC<WizardRichMessageProps> = ({
           if (lang.toLowerCase() === "chart") {
             const chartNode = renderChartBlock(code);
             if (chartNode) return <React.Fragment key={idx}>{chartNode}</React.Fragment>;
+          }
+
+          const interactiveKind = isInteractiveArtifactBlock(lang, code);
+          if (interactiveKind) {
+            return <InteractiveArtifactCard key={idx} kind={interactiveKind} lang={lang} code={code} />;
           }
 
           const runnable = mapRunnableRuntime(lang);

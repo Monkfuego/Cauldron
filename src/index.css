@@ -7,8 +7,8 @@
     --surface: #ffffff;
     --surface-elevated: #eceef3;
     --surface-solid: #ffffff;
-    --border: #dcdde4;
-    --border-subtle: #ebecf0;
+    --border: rgba(15, 23, 42, 0.08);
+    --border-subtle: rgba(15, 23, 42, 0.05);
     --text: #111827;
     --text-muted: #4b5563;
     --primary: #6d28d9;
@@ -34,8 +34,8 @@
     --surface: #141417;
     --surface-elevated: #1c1c21;
     --surface-solid: #141417;
-    --border: #25252b;
-    --border-subtle: #1d1d22;
+    --border: rgba(255, 255, 255, 0.07);
+    --border-subtle: rgba(255, 255, 255, 0.04);
     --text: #f4f4f5;
     --text-muted: #a1a1aa;
     --primary: #8b5cf6;
@@ -74,13 +74,15 @@
   }
 }
 
-/* Minimalistic matte surface panels */
+/* Minimalistic matte surface panels (borderless sections like Blue Wizard) */
 .glass-panel {
   background: var(--surface);
+  border-color: transparent !important;
 }
 
 .glass-card {
   background: var(--surface);
+  border-color: transparent !important;
 }
 
 :root:not(.dark) .glass-panel,

@@ -22,16 +22,16 @@ import { AgentToolsAndMcpPanel } from "@/features/settings/AgentToolsAndMcpPanel
 import { downloadJson } from "@/utils/format";
 
 const PROVIDER_DEFAULTS: Record<string, { model: string; baseUrl: string }> = {
-  openai: { model: "gpt-6.2-sol", baseUrl: "https://api.openai.com/v1" },
-  anthropic: { model: "claude-sonnet-5-5", baseUrl: "https://api.anthropic.com/v1" },
-  gemini: { model: "gemini-3.5-flash-lite", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
+  openai: { model: "gpt-4o", baseUrl: "https://api.openai.com/v1" },
+  anthropic: { model: "claude-sonnet-4-5", baseUrl: "https://api.anthropic.com/v1" },
+  gemini: { model: "gemini-2.5-flash", baseUrl: "https://generativelanguage.googleapis.com/v1beta" },
   openrouter: { model: "openrouter/auto", baseUrl: "https://openrouter.ai/api/v1" },
-  openai_compatible: { model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", baseUrl: "https://integrate.api.nvidia.com/v1" },
+  openai_compatible: { model: "nvidia/llama-3.1-nemotron-70b-instruct", baseUrl: "https://integrate.api.nvidia.com/v1" },
 };
 
 const OPENAI_COMPATIBLE_PRESETS: { label: string; model: string; baseUrl: string }[] = [
-  { label: "NVIDIA NIM (Nemotron)", model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", baseUrl: "https://integrate.api.nvidia.com/v1" },
-  { label: "OpenRouter", model: "nvidia/llama-3.3-nemotron-super-49b-v1.5", baseUrl: "https://openrouter.ai/api/v1" },
+  { label: "NVIDIA NIM (Nemotron 70B)", model: "nvidia/llama-3.1-nemotron-70b-instruct", baseUrl: "https://integrate.api.nvidia.com/v1" },
+  { label: "OpenRouter", model: "nvidia/llama-3.1-nemotron-70b-instruct", baseUrl: "https://openrouter.ai/api/v1" },
   { label: "Groq", model: "llama-3.3-70b-versatile", baseUrl: "https://api.groq.com/openai/v1" },
   { label: "DeepSeek", model: "deepseek-chat", baseUrl: "https://api.deepseek.com/v1" },
   { label: "Mistral", model: "mistral-large-latest", baseUrl: "https://api.mistral.ai/v1" },
@@ -385,7 +385,7 @@ export const SettingsPage: React.FC = () => {
               <option value="anthropic">Anthropic</option>
               <option value="gemini">Google Gemini</option>
               <option value="openrouter">OpenRouter</option>
-              <option value="openai_compatible">OpenAI-Compatible / Ollama</option>
+              <option value="openai_compatible">NVIDIA NIM (Primary Harness) / OpenAI-Compatible / Ollama</option>
             </Select>
           </div>
 

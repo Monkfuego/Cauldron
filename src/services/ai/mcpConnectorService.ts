@@ -260,6 +260,15 @@ export interface McpMarketPreset {
 
 export const MCP_MARKET_PRESETS: McpMarketPreset[] = [
   {
+    id: "aws_agent_toolkit",
+    name: "AWS Agent Toolkit MCP (Primary Cloud)",
+    transport: "stdio",
+    description:
+      "Official AWS Agent Toolkit MCP for building, deploying, and inspecting AWS resources (ECS, Lambda, S3, RDS, CloudFormation). Default region: ap-southeast-2.",
+    command: "npx",
+    args: ["-y", "@aws/agent-toolkit-mcp"],
+  },
+  {
     id: "github",
     name: "GitHub MCP",
     transport: "stdio",

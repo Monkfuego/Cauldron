@@ -158,6 +158,17 @@ export const ProjectsPage: React.FC = () => {
       variant: "danger",
       onConfirm: async () => {
         await api.deleteProject(p.id);
+        const st = useAppStore.getState();
+        if (st.selectedProjectId === p.id) {
+          st.setSelectedProjectId(null);
+        }
+        if (st.wizardSession.createdProjectId === p.id) {
+          st.setWizardSession({
+            createdProjectId: null,
+            createdFolderPath: "",
+            projectName: "",
+          });
+        }
         addToast({ type: "info", title: "Project deleted", description: p.name });
         triggerRefresh();
       },

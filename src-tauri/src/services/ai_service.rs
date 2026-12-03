@@ -128,6 +128,8 @@ async fn call_openai_compatible(
     let raw_base = req.base_url.trim().trim_end_matches('/');
     let base = if raw_base.is_empty() && req.provider == "openrouter" {
         "https://openrouter.ai/api/v1"
+    } else if raw_base.is_empty() && req.provider == "nvidia" {
+        "https://integrate.api.nvidia.com/v1"
     } else if raw_base.is_empty() {
         "https://api.openai.com/v1"
     } else {
@@ -416,6 +418,8 @@ pub async fn list_models_for_provider(provider: &str, base_url: &str) -> Result<
         _ => {
             let base = if base_url.trim().is_empty() && provider == "openrouter" {
                 "https://openrouter.ai/api/v1"
+            } else if base_url.trim().is_empty() && provider == "nvidia" {
+                "https://integrate.api.nvidia.com/v1"
             } else if base_url.trim().is_empty() {
                 "https://api.openai.com/v1"
             } else {

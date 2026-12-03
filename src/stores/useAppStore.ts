@@ -135,7 +135,7 @@ if (typeof document !== "undefined") {
 }
 
 export const useAppStore = create<AppState>((set) => ({
-  route: initialSession.route ?? "dashboard",
+  route: "architect",
   selectedProjectId: initialSession.selectedProjectId ?? null,
   selectedClientId: initialSession.selectedClientId ?? null,
   sidebarCollapsed: initialSession.sidebarCollapsed ?? false,

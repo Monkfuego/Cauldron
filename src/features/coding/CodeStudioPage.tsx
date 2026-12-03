@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Bot,
   ChevronDown,
   ChevronRight,
   ChevronsDownUp,
@@ -24,11 +23,10 @@ import {
   Save,
   Search,
   Send,
-  Sparkles,
   Square,
   Terminal,
   Trash2,
-  User,
+  X,
 } from "lucide-react";
 import { api } from "@/services/api";
 import {
@@ -40,12 +38,16 @@ import {
   buildFileTree,
   CODE_STUDIO_MODEL_OPTIONS,
   CODE_STUDIO_STARTER_PROMPTS,
+  isModelUnavailableError,
   parseCodeStudioAiResponse,
+  pickFallbackModel,
   type CodeStudioPlanResponse,
   type FileTreeNode as ExplorerTreeNode,
   type GeneratedCodeFile,
 } from "@/services/coding/codeStudioHelper";
 import { highlightCodeTokens } from "@/services/coding/syntaxHighlight";
+import { WizardRichMessage } from "@/features/architect/WizardRichMessage";
+import { ModelFallbackPrompt, type PendingModelFallbackState } from "@/components/ui/ModelFallbackPrompt";
 import {
   APP_SCAFFOLDER_TEMPLATES,
   type AppScaffoldTemplate,
@@ -168,6 +170,9 @@ export const CodeStudioPage: React.FC = () => {
   const editorPreRef = useRef<HTMLPreElement>(null);
   const [loadingTree, setLoadingTree] = useState(false);
   const [activeFilePath, setActiveFilePath] = useState("");
+  const [openTabs, setOpenTabs] = useState<string[]>([]);
+  const [tabBuffers, setTabBuffers] = useState<Record<string, { content: string; savedContent: string }>>({});
+  const [pendingModelFallback, setPendingModelFallback] = useState<PendingModelFallbackState | null>(null);
   const [editorContent, setEditorContent] = useState("");
   const [savedContent, setSavedContent] = useState("");
   const [loadingFile, setLoadingFile] = useState(false);
@@ -367,11 +372,20 @@ export const CodeStudioPage: React.FC = () => {
       if (!folder || !relativePath) return;
       setCenterTab("editor");
       setActiveFilePath(relativePath);
+      setOpenTabs((prev) => (prev.includes(relativePath) ? prev : [...prev, relativePath]));
+      const existingBuf = tabBuffers[relativePath];
+      if (existingBuf) {
+        setEditorContent(existingBuf.content);
+        setSavedContent(existingBuf.savedContent);
+        if (selectedProjectId) persistProjectPatch(selectedProjectId, { openFile: relativePath });
+        return;
+      }
       setLoadingFile(true);
       try {
         const content = await api.readProjectFile(folder, relativePath);
         setEditorContent(content);
         setSavedContent(content);
+        setTabBuffers((prev) => ({ ...prev, [relativePath]: { content, savedContent: content } }));
         if (selectedProjectId) persistProjectPatch(selectedProjectId, { openFile: relativePath });
       } catch (err) {
         const msg = `// Unable to preview file: ${String(err)}`;
@@ -381,8 +395,27 @@ export const CodeStudioPage: React.FC = () => {
         setLoadingFile(false);
       }
     },
-    [selectedProject?.folder_path, selectedProjectId, persistProjectPatch]
+    [selectedProject?.folder_path, selectedProjectId, persistProjectPatch, tabBuffers]
   );
+
+  const closeTab = (pathToClose: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setOpenTabs((prev) => {
+      const next = prev.filter((p) => p !== pathToClose);
+      if (activeFilePath === pathToClose) {
+        const nextActive = next[next.length - 1] ?? "";
+        setActiveFilePath(nextActive);
+        if (nextActive && tabBuffers[nextActive]) {
+          setEditorContent(tabBuffers[nextActive].content);
+          setSavedContent(tabBuffers[nextActive].savedContent);
+        } else {
+          setEditorContent("");
+          setSavedContent("");
+        }
+      }
+      return next;
+    });
+  };
 
   const loadTree = useCallback(
     async (folderPath?: string) => {
@@ -592,16 +625,20 @@ export const CodeStudioPage: React.FC = () => {
       updateStep("scan", "done");
       updateStep("ai", "running");
 
-      const systemPrompt = `You are Antigravity inside Cauldron Code Studio — an expert, surgical full-stack software engineer.
+      const systemPrompt = `You are Blue Wizard inside Cauldron Code Studio: an expert, surgical full-stack software engineer.
 Mode: ${agentMode === "planning" ? "Plan architecture steps thoroughly, then output complete non-conflicting files" : "Fast, minimal, non-conflicting implementation"}.
-Engineering rules (strict):
-1. Match the exact language, framework, imports, and folder structure already in the workspace.
-2. Never create duplicate or conflicting files/routes/symbols, and preserve existing exports and working code when modifying a file ("action": "modify").
-3. Only include files that actually need creation or modification; provide complete, runnable file contents (no "... existing code" placeholders).
-4. The integrated terminal auto-activates project-local .venv/Scripts and node_modules/.bin. If adding dependencies, include installing them in run_command.
+Conversational vs Code-Edit rule:
+- If the user is greeting you ("hi", "hello"), asking a general question, or asking for an explanation WITHOUT requesting file edits: set "intent": "chat", write a direct, natural human response in "reply" speaking in first person as Blue Wizard (NEVER write third-person instructions like "Respond to user greeting..."), and leave "steps": [] and "files": [].
+- If the user asks to build, modify, debug, or write code/tests: set "intent": "edit", write a clear summary in "plan_summary", and follow the engineering rules below:
+  1. Match the exact language, framework, imports, and folder structure already in the workspace.
+  2. Never create duplicate or conflicting files/routes/symbols, and preserve existing exports and working code when modifying a file ("action": "modify").
+  3. Only include files that actually need creation or modification; provide complete, runnable file contents (no "... existing code" placeholders).
+  4. The integrated terminal auto-activates project-local .venv/Scripts and node_modules/.bin. If adding dependencies, include installing them in run_command.
 Return ONLY valid JSON matching:
 {
-  "plan_summary": "concise summary",
+  "intent": "chat" | "edit",
+  "reply": "direct conversational answer when intent is chat",
+  "plan_summary": "concise summary when intent is edit",
   "steps": ["step 1", "step 2"],
   "files": [
     { "relative_path": "src/example.ts", "action": "create", "content": "complete working file content" }
@@ -696,16 +733,29 @@ ${trimmed}`;
       setProgressSteps((prev) =>
         prev.map((s) => (s.status === "running" ? { ...s, status: "error" } : s))
       );
+      const errStr = String(err);
+      const isModelIssue = isModelUnavailableError(errStr);
+      const fallback = pickFallbackModel(availableModels, activeModel, configuredProviders);
+      if (isModelIssue) {
+        setPendingModelFallback({
+          requestedModel: activeModel,
+          fallbackModel: fallback,
+          userPrompt: trimmed,
+          step: fallback ? "ask" : "setup",
+        });
+      }
       setChatTurns((prev) => [
         ...prev,
         {
           id: crypto.randomUUID(),
           role: "assistant",
-          text: `Error: ${String(err)}`,
+          text: isModelIssue
+            ? `${activeModel.label} is currently unavailable (${errStr.slice(0, 120)}). Choose below whether you need this model or want to answer with ${fallback?.label ?? "an available model"}.`
+            : `Error: ${errStr}`,
           modelLabel: activeModel.label,
         },
       ]);
-      addToast({ type: "error", title: "Generation failed", description: String(err) });
+      addToast({ type: "error", title: "Generation failed", description: errStr.slice(0, 140) });
     } finally {
       if (reqId === generationIdRef.current) {
         setGenerating(false);
@@ -886,13 +936,27 @@ ${trimmed}`;
     }
   };
 
+  const isNoisePath = (rel: string) =>
+    rel === ".git" ||
+    rel.startsWith(".git/") ||
+    rel === "node_modules" ||
+    rel.startsWith("node_modules/") ||
+    rel === ".cauldron_sandbox" ||
+    rel.startsWith(".cauldron_sandbox/") ||
+    rel === "dist" ||
+    rel.startsWith("dist/") ||
+    rel === "target" ||
+    rel.startsWith("target/") ||
+    rel === "__pycache__" ||
+    rel.startsWith("__pycache__/");
+
   const fileList = files
-    .filter((f) => !f.is_dir && f.exists)
+    .filter((f) => !f.is_dir && f.exists && (fileFilter.trim() || !isNoisePath(f.relative_path)))
     .filter((f) => !fileFilter.trim() || f.relative_path.toLowerCase().includes(fileFilter.toLowerCase()));
   const treePaths = useMemo(() => {
     const q = fileFilter.trim().toLowerCase();
     return files
-      .filter((f) => f.exists)
+      .filter((f) => f.exists && (q || !isNoisePath(f.relative_path)))
       .filter((f) => !q || f.relative_path.toLowerCase().includes(q))
       .map((f) => (f.is_dir ? `${f.relative_path}/` : f.relative_path));
   }, [files, fileFilter]);
@@ -1161,7 +1225,7 @@ ${trimmed}`;
   return (
     <div className="p-2.5 sm:p-3 w-full h-[calc(100vh-3rem)] flex flex-col gap-2 overflow-hidden">
       {/* Multi-Project Quick Tabs + Antigravity IDE Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-[6px] glass-panel border border-[var(--border)] shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-1.5 rounded-xl glass-panel shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1 overflow-x-auto">
           <div className="flex items-center gap-1.5 shrink-0">
             <Code2 className="w-4 h-4 text-[var(--primary)]" />
@@ -1169,19 +1233,32 @@ ${trimmed}`;
           </div>
 
           <div className="flex items-center gap-1 overflow-x-auto py-0.5">
-            {projects.slice(0, 6).map((p) => (
-              <button
-                key={p.id}
-                onClick={() => setGlobalProjectId(p.id)}
-                className={`px-2.5 py-1 rounded text-[11px] whitespace-nowrap cursor-pointer border transition-colors ${
-                  selectedProjectId === p.id
-                    ? "bg-[var(--accent)] border-[var(--primary)]/50 text-[var(--primary)] font-medium"
-                    : "bg-[var(--bg)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
-                }`}
-              >
-                {p.name}
-              </button>
-            ))}
+            {Array.from(
+              projects
+                .reduce((acc, p) => {
+                  const key = p.name.trim().toLowerCase() || p.id;
+                  const existing = acc.get(key);
+                  if (!existing || p.id === selectedProjectId || (!existing.folder_path && p.folder_path)) {
+                    acc.set(key, p);
+                  }
+                  return acc;
+                }, new Map<string, Project>())
+                .values()
+            )
+              .slice(0, 6)
+              .map((p) => (
+                <button
+                  key={p.id}
+                  onClick={() => setGlobalProjectId(p.id)}
+                  className={`px-2.5 py-1 rounded text-[11px] whitespace-nowrap cursor-pointer border transition-colors ${
+                    selectedProjectId === p.id
+                      ? "bg-[var(--accent)] border-[var(--primary)]/50 text-[var(--primary)] font-medium"
+                      : "bg-[var(--bg)] border-[var(--border)] text-[var(--text-muted)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {p.name}
+                </button>
+              ))}
           </div>
         </div>
 
@@ -1209,7 +1286,7 @@ ${trimmed}`;
             className={`p-1.5 rounded border cursor-pointer ${
               showAgent ? "border-[var(--primary)] text-[var(--primary)]" : "border-[var(--border)] text-[var(--text-muted)]"
             }`}
-            title="Toggle Antigravity Agent"
+            title="Toggle Blue Wizard"
           >
             <PanelRight className="w-3.5 h-3.5" />
           </button>
@@ -1350,25 +1427,58 @@ ${trimmed}`;
           <div className="flex-1 min-w-0 min-h-[320px] lg:min-h-0 rounded-[6px] glass-panel border border-[var(--border)] flex flex-col text-xs overflow-hidden">
             {maximizedPane !== "terminal" && (
               <>
-                <div className="flex items-center justify-between px-3 py-1.5 bg-[var(--bg)] border-b border-[var(--border)] shrink-0">
-                  <div className="flex items-center gap-1 min-w-0">
-                    <button
-                      onClick={() => setCenterTab("editor")}
-                      className={`px-2.5 py-1 rounded text-[11px] font-mono cursor-pointer flex items-center gap-1.5 truncate ${
-                        centerTab === "editor"
-                          ? "bg-[var(--surface)] text-[var(--text)] border border-[var(--border)]"
-                          : "text-[var(--text-muted)]"
-                      }`}
-                    >
-                      <span className="truncate">{activeFilePath || "Welcome"}</span>
-                      {isDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />}
-                    </button>
+                <div className="flex items-center justify-between px-2 py-1 bg-[var(--surface)]/60 border-b border-[var(--border)] shrink-0 gap-2">
+                  <div className="flex items-center gap-1 min-w-0 flex-1 overflow-x-auto">
+                    {openTabs.length === 0 ? (
+                      <button
+                        onClick={() => setCenterTab("editor")}
+                        className={`px-2.5 py-1 rounded text-[11px] font-mono cursor-pointer flex items-center gap-1.5 shrink-0 ${
+                          centerTab === "editor"
+                            ? "bg-[var(--bg)] text-[var(--text)] border border-[var(--border)]"
+                            : "text-[var(--text-muted)]"
+                        }`}
+                      >
+                        <span>Welcome</span>
+                      </button>
+                    ) : (
+                      openTabs.map((tabPath) => {
+                        const isTabActive = centerTab === "editor" && activeFilePath === tabPath;
+                        const buf = tabBuffers[tabPath];
+                        const tabDirty = isTabActive
+                          ? isDirty
+                          : Boolean(buf && buf.content !== buf.savedContent);
+                        const leaf = tabPath.split("/").pop() || tabPath;
+                        return (
+                          <div
+                            key={tabPath}
+                            onClick={() => void openFile(tabPath)}
+                            title={tabPath}
+                            className={`group px-2.5 py-1 rounded text-[11px] font-mono cursor-pointer flex items-center gap-1.5 shrink-0 border transition-colors ${
+                              isTabActive
+                                ? "bg-[var(--bg)] text-[var(--text)] border-[var(--primary)]/50 font-medium"
+                                : "bg-transparent border-transparent text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--bg)]/50"
+                            }`}
+                          >
+                            <span className="truncate max-w-[140px]">{leaf}</span>
+                            {tabDirty && <span className="w-1.5 h-1.5 rounded-full bg-amber-400 shrink-0" />}
+                            <button
+                              type="button"
+                              onClick={(e) => closeTab(tabPath, e)}
+                              className="opacity-60 hover:opacity-100 hover:text-rose-400 p-0.5 rounded cursor-pointer"
+                              title="Close tab"
+                            >
+                              <X className="w-2.5 h-2.5" />
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
                     <button
                       onClick={() => setCenterTab("proposed")}
-                      className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer shrink-0 ${
+                      className={`px-2.5 py-1 rounded text-[11px] font-medium cursor-pointer shrink-0 border ${
                         centerTab === "proposed"
-                          ? "bg-[var(--surface)] text-[var(--primary)] border border-[var(--border)]"
-                          : "text-[var(--text-muted)]"
+                          ? "bg-[var(--bg)] text-[var(--primary)] border-[var(--border)]"
+                          : "border-transparent text-[var(--text-muted)] hover:text-[var(--text)]"
                       }`}
                     >
                       Changes ({planResult?.files.length ?? 0})
@@ -1428,7 +1538,19 @@ ${trimmed}`;
                           </pre>
                           <textarea
                             value={editorContent}
-                            onChange={(e) => setEditorContent(e.target.value)}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setEditorContent(nextVal);
+                              if (activeFilePath) {
+                                setTabBuffers((prev) => ({
+                                  ...prev,
+                                  [activeFilePath]: {
+                                    content: nextVal,
+                                    savedContent: prev[activeFilePath]?.savedContent ?? savedContent,
+                                  },
+                                }));
+                              }
+                            }}
                             onScroll={(e) => {
                               if (editorPreRef.current) {
                                 editorPreRef.current.scrollTop = e.currentTarget.scrollTop;
@@ -1464,7 +1586,7 @@ ${trimmed}`;
                           {selectedProject ? `Active Project: ${selectedProject.name}` : "Ready to build"}
                         </div>
                         <p className="text-[11px] max-w-sm">
-                          Switch between projects above, drag pane dividers to resize, or prompt the Antigravity agent.
+                          Switch between projects above, drag pane dividers to resize, or prompt Blue Wizard.
                         </p>
                       </div>
                     )
@@ -1748,8 +1870,8 @@ ${trimmed}`;
                         : "text-[var(--text-muted)] hover:text-[var(--text)]"
                     }`}
                   >
-                    <Sparkles className="w-3 h-3" />
-                    Agent
+                    <img src="/blue-wizard-logo.png" alt="Blue Wizard" className="w-3.5 h-3.5 object-contain" />
+                    Blue Wizard · Agent
                   </button>
                   <button
                     onClick={() => setAssistantTab("builder")}
@@ -1759,7 +1881,7 @@ ${trimmed}`;
                         : "text-[var(--text-muted)] hover:text-[var(--text)]"
                     }`}
                   >
-                    App Builder
+                    Blue Wizard · Builder
                   </button>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -1885,30 +2007,27 @@ ${trimmed}`;
                 )}
 
                 {chatTurns.map((turn) => (
-                  <div
-                    key={turn.id}
-                    className={`p-3 rounded-lg border space-y-2 min-w-0 ${
-                      turn.role === "user"
-                        ? "bg-[var(--accent)]/60 border-[var(--primary)]/30 ml-3"
-                        : "bg-[var(--bg)] border-[var(--border)] mr-1"
-                    }`}
-                  >
-                    <div className="flex items-center justify-between gap-2 text-[10px] text-[var(--text-muted)]">
-                      <span className="flex items-center gap-1 font-semibold text-[var(--text)] min-w-0 truncate">
-                        {turn.role === "user" ? (
-                          <User className="w-3 h-3 shrink-0" />
-                        ) : (
-                          <Bot className="w-3 h-3 text-[var(--primary)] shrink-0" />
-                        )}
-                        <span className="truncate">{turn.role === "user" ? "You" : turn.modelLabel ?? "Agent"}</span>
-                      </span>
-                      {turn.plan && turn.plan.files.length > 0 && (
-                        <Badge variant="success">{turn.plan.files.length} files</Badge>
-                      )}
-                    </div>
-                    <div className="text-[11px] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-justify">
-                      {turn.text}
-                    </div>
+                  <div key={turn.id} className="space-y-2 pb-3 min-w-0">
+                    {turn.role === "user" ? (
+                      <div className="flex justify-end">
+                        <div className="max-w-[85%] rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 py-2 text-xs text-[var(--text)] leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                          {turn.text}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2 border-b border-[var(--border)]/60 pb-3">
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+                          <span className="flex items-center gap-1.5 font-semibold text-[var(--text)] min-w-0 truncate">
+                            <img src="/blue-wizard-logo.png" alt="Blue Wizard" className="w-3.5 h-3.5 object-contain shrink-0" />
+                            <span className="truncate">Blue Wizard{turn.modelLabel ? ` · ${turn.modelLabel}` : ""}</span>
+                          </span>
+                          {turn.plan && turn.plan.files.length > 0 && (
+                            <Badge variant="success">{turn.plan.files.length} files</Badge>
+                          )}
+                        </div>
+                        <WizardRichMessage text={turn.text} workspaceFolder={selectedProject?.folder_path} />
+                      </div>
+                    )}
                     {turn.plan && turn.plan.steps.length > 0 && (
                       <ul className="list-disc pl-4 space-y-1 text-[10px] text-[var(--text-muted)] text-justify break-words [overflow-wrap:anywhere]">
                         {turn.plan.steps.map((s, idx) => (
@@ -1968,6 +2087,27 @@ ${trimmed}`;
                     )}
                   </div>
                 ))}
+
+                {pendingModelFallback && (
+                  <ModelFallbackPrompt
+                    state={pendingModelFallback}
+                    onYesNeedModel={() =>
+                      setPendingModelFallback((prev) => (prev ? { ...prev, step: "setup" } : null))
+                    }
+                    onNoUseFallback={() => {
+                      const fb = pendingModelFallback.fallbackModel;
+                      const retryText = pendingModelFallback.userPrompt;
+                      setPendingModelFallback(null);
+                      if (fb) {
+                        setSelectedModelId(fb.id);
+                        if (selectedProjectId) persistProjectPatch(selectedProjectId, { selectedModelId: fb.id });
+                        setPrompt(retryText);
+                      }
+                    }}
+                    onOpenSettings={() => navigate("settings")}
+                    onDismiss={() => setPendingModelFallback(null)}
+                  />
+                )}
 
                 {progressSteps.length > 0 && generating && (
                   <div className="space-y-2 p-2.5 rounded-lg bg-[var(--bg)] border border-[var(--primary)]/30">
@@ -2067,7 +2207,7 @@ ${trimmed}`;
                       ))}
                     </Select>
                     <Select
-                      className="h-7 text-[11px] w-24"
+                      className="h-7 text-[11px] w-20 shrink-0"
                       value={agentMode}
                       onChange={(e) => {
                         const mode = e.target.value as "planning" | "fast";

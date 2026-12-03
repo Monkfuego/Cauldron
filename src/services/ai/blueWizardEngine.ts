@@ -1005,6 +1005,59 @@ function applyImageHallucinationGuard(opts: {
   return opts.reply;
 }
 
+function extractInteractiveQuestionsFromReply(reply: string): {
+  intro: string;
+  questions: WizardClarification[];
+} | null {
+  const lines = reply.split(/\r?\n/);
+  const questionLines: { idx: number; raw: string }[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const trimmed = lines[i].trim();
+    if (/^\d+\.\s+.+\?/.test(trimmed)) {
+      questionLines.push({ idx: i, raw: trimmed });
+    }
+  }
+  if (questionLines.length < 2 || questionLines.length > 5) return null;
+
+  const questions: WizardClarification[] = questionLines.map((item, qIdx) => {
+    const body = item.raw.replace(/^\d+\.\s+/, "").trim();
+    const optMatch = body.match(/^(.*?\?)\s*(?:Options:\s*(.+))$/i);
+    let qText = optMatch ? optMatch[1].trim() : body;
+    let optRaw = optMatch ? optMatch[2].trim() : "";
+
+    if (!optRaw) {
+      const inlineOr = qText.match(/\b(?:be|between|such as|prefer)\s+([^?]+)\?$/i);
+      if (inlineOr && inlineOr[1].includes(",")) {
+        optRaw = inlineOr[1];
+      }
+    }
+
+    const options = optRaw
+      ? optRaw
+          .replace(/\.$/, "")
+          .split(/\s*,\s*(?:or\s+)?|\s+or\s+/i)
+          .map((o) => o.trim().replace(/^(?:a|an)\s+/i, (m) => m))
+          .filter((o) => o.length > 1 && o.length < 48)
+          .slice(0, 5)
+      : [];
+
+    if (!qText.endsWith("?")) qText += "?";
+    return {
+      id: `q_${qIdx + 1}`,
+      question: qText,
+      options,
+    };
+  });
+
+  const firstIdx = questionLines[0].idx;
+  const intro =
+    lines
+      .slice(0, firstIdx)
+      .join("\n")
+      .trim() || "Quick choices to tailor your build:";
+  return { intro, questions };
+}
+
 export async function runBlueWizardAgentTurn(opts: {
   provider: string;
   model: string;
@@ -1091,7 +1144,12 @@ Available tools:
 - rag_search(query, top_k): chunked keyword+symbol RAG retrieval across the project codebase for high-precision line-numbered context.
 - inspect_api_keys_and_models(provider): directly query Cauldron's OS credential store and provider /models APIs to list every model unlocked on the user's configured API keys plus token usage stats (never try to read OS keychain from Python).
 - search_stock_images(query): search Wikimedia Commons for real stock image URLs you can embed as ![alt](url).
-- generate_image_asset(prompt, filename, save_to_project): queues a REAL raster AI image in the background worker queue (Gemini Imagen/Flash Image, OpenAI DALL-E/gpt-image-1, Hugging Face FLUX/SDXL, Pollinations Flux, or AI Horde). It returns immediately with a \`\`\`image-job ... \`\`\` markdown_preview block. Embed that markdown_preview verbatim on its own line so the chat shows a live loading preview and swaps in the finished image automatically when ready. Leave save_to_project=false by default so it stays in chat memory and is NOT written into the project folder unless explicitly requested. Never substitute SVG/HTML code when the user asked for a real AI image. CRITICAL: NEVER invent or type fake Unsplash/stock URLs from memory and NEVER claim you rendered an image unless you actually called generate_image_asset or search_stock_images in this turn!
+- generate_image_asset(prompt, filename, save_to_project): queues a REAL raster AI image in the background worker queue (auto-switching across the best available image model: Gemini Imagen/Flash Image, OpenAI DALL-E/gpt-image-1, Hugging Face FLUX/SDXL, Pollinations Flux, or AI Horde). Work HYBRIDLY with it: craft a rich visual prompt, embed its returned \`\`\`image-job ... \`\`\` block verbatim on its own line, and add concise explanation/integration guidance. Leave save_to_project=false by default unless saving to workspace is requested. CRITICAL: For low-complexity diagrams, flowcharts, system architectures, ERDs, or data charts, NEVER call generate_image_asset (it creates visual confusion); use clean Mermaid or JSON chart blocks instead. NEVER invent fake Unsplash/stock URLs from memory or claim an image was rendered unless you actually called generate_image_asset or search_stock_images in this turn!
+
+Primary Harness, Cloud & Specialist Defaults (all configurable per user request):
+- Cloud & Hosting Default: AWS (region ap-southeast-2 by default, AWS Agent Toolkit MCP, ECS Fargate, Lambda, S3, RDS PostgreSQL, CloudFront, CDK/Terraform). Keep GCP, Azure, Vercel, Cloudflare, and Docker options available when requested.
+- Primary AI Harness: NVIDIA NIM (Nemotron Super 49B / Ultra 253B) with Local Llama intent routing; route specialized tasks to configured domain bests when available (Qwen for trading/quant & coding, DeepSeek for deep math/reasoning, Gemini Flash for fast UI/vision, Claude for agentic coding).
+- Unified Identity: Always present yourself cleanly as Blue Wizard across all Cauldron modules (Blue Wizard Playground, Code Studio, Frontend Studio, Testing Lab, Infra Hub, Database Hub).
 - openclaw_status(): inspect OpenClaw CLI installation, Gateway running state, registered MCP tools, and OpenRouter auth status.
 - openclaw_gateway(action): manage the OpenClaw Gateway daemon ("start" | "stop" | "restart" | "status" | "health" | "probe" | "install" | "doctor").
 - openclaw_cli(subcommand): run any OpenClaw CLI subcommand directly (e.g., "status --json", "agents list", "mcp list", "mcp tools", "mcp add <name> <transport> <target>", "mcp probe <name>", "models list", "models set openrouter/<model>").
@@ -1110,6 +1168,7 @@ Only link to a module for capabilities it actually provides. Never send the user
 Never use em dashes in any text.
 Creativity, Variety & Rich Visualizations (NEVER repeat the same boilerplate layout or plain purple bars, and NEVER draw ASCII box art like +---+):
 - THINK & VARY YOUR FORMAT: Adapt your structure naturally to each question instead of reusing a generic 5-bullet template. Mix concise insight prose, markdown comparison tables, KPI summary cards, diverse chart types, and varied Mermaid diagram types (sequenceDiagram, mindmap, stateDiagram-v2, timeline, quadrantChart, erDiagram, not just flowchart TD).
+- INTERACTIVE CHAT SANDBOX (PLAYABLE GAMES & WIDGETS): Whenever the user asks to play a game, build a mini-app, interactive calculator, simulator, or visual widget to run directly inside the chat, ALWAYS output a single self-contained \`\`\`html (complete HTML with inline <style> and <script>) or \`\`\`tsx (React component) code block in your reply. Cauldron compiles and renders it live as an interactive playable Canvas/Sandbox right inside the chat bubble. Do NOT simulate games in plain text when the user asks for an interactive playable experience!
 - PROACTIVE VISUALS & DATA: Whenever the user's intent involves markets, trends, metrics, comparisons, financial/statistical overviews, timelines, capabilities, architectures, or topics where graphical data increases understanding, fetch live data with web_search if needed and pick the BEST matching chart type:
   * "kpi": headline metrics with optional "deltas" array (e.g., {"type":"kpi","title":"...","labels":["S&P 500","Nifty 50"],"values":[5980,24150],"deltas":["+1.2%","+0.8%"]})
   * "donut" or "pie": share, allocation, breakdown, composition
@@ -1241,14 +1300,25 @@ At each step, return ONLY valid JSON in ONE of these FOUR shapes:
     }
 
     if (parsed.action === "chat") {
+      const guardedReply = applyImageHallucinationGuard({
+        rawPrompt: opts.rawPrompt,
+        reply: String(parsed.reply || "Done."),
+        toolLogs,
+        activeFolderPath: opts.activeFolderPath,
+      });
+      const extracted = extractInteractiveQuestionsFromReply(guardedReply);
+      if (extracted) {
+        emitEvent("clarify", `Converted ${extracted.questions.length} question(s) into interactive form`);
+        return {
+          kind: "clarify",
+          reply: extracted.intro,
+          questions: extracted.questions,
+          tokens_used: totalTokens,
+        };
+      }
       return {
         kind: "chat",
-        reply: applyImageHallucinationGuard({
-          rawPrompt: opts.rawPrompt,
-          reply: String(parsed.reply || "Done."),
-          toolLogs,
-          activeFolderPath: opts.activeFolderPath,
-        }),
+        reply: guardedReply,
         tokens_used: totalTokens,
       };
     }

@@ -31,9 +31,9 @@ export const Button: React.FC<ButtonProps> = ({
     danger: "bg-[var(--danger)] text-white hover:opacity-90 border border-transparent",
   };
   const sizes = {
-    sm: "h-7 px-2.5 text-xs rounded-[2px] gap-1.5",
-    md: "h-8.5 px-3.5 text-xs font-medium rounded-[2px] gap-2",
-    lg: "h-10 px-4 text-sm font-medium rounded-[2px] gap-2",
+    sm: "h-7 px-2.5 text-xs rounded-lg gap-1.5",
+    md: "h-8.5 px-3.5 text-xs font-medium rounded-lg gap-2",
+    lg: "h-10 px-4 text-sm font-medium rounded-lg gap-2",
   };
   return (
     <button
@@ -58,7 +58,7 @@ export const Card: React.FC<React.HTMLAttributes<HTMLDivElement>> = ({
 }) => (
   <div
     className={cn(
-      "glass-card border border-[var(--border)] rounded-[2px] transition-colors",
+      "glass-card rounded-xl border border-transparent transition-colors",
       className
     )}
     {...props}
@@ -79,17 +79,17 @@ export const Badge: React.FC<BadgeProps> = ({
   className,
 }) => {
   const styles = {
-    default: "bg-[var(--surface-elevated)] text-[var(--text)] border-[var(--border)]",
-    success: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-400 border-emerald-500/25",
-    warning: "bg-amber-500/12 text-amber-700 dark:text-amber-400 border-amber-500/25",
-    danger: "bg-red-500/12 text-red-700 dark:text-red-400 border-red-500/25",
-    info: "bg-[#8B5CF6]/12 text-violet-700 dark:text-[#A78BFA] border-[#8B5CF6]/25",
-    muted: "bg-transparent text-[var(--text-muted)] border-[var(--border)]",
+    default: "bg-[var(--surface-elevated)] text-[var(--text)] border-transparent",
+    success: "bg-[var(--surface-elevated)]/80 text-emerald-600 dark:text-emerald-400/90 border-transparent",
+    warning: "bg-[var(--surface-elevated)]/80 text-amber-600 dark:text-amber-400/90 border-transparent",
+    danger: "bg-[var(--surface-elevated)]/80 text-rose-600 dark:text-rose-400/90 border-transparent",
+    info: "bg-[var(--surface-elevated)]/80 text-[var(--text)] border-transparent",
+    muted: "bg-transparent text-[var(--text-muted)] border-transparent",
   };
   return (
     <span
       className={cn(
-        "inline-flex items-center px-2 py-0.5 text-[10px] font-medium rounded-[2px] border tracking-wide",
+        "inline-flex items-center px-2 py-0.5 text-[10px] font-medium rounded-md border tracking-wide",
         styles[variant],
         className
       )}
@@ -105,7 +105,7 @@ export const Input: React.FC<React.InputHTMLAttributes<HTMLInputElement>> = ({
 }) => (
   <input
     className={cn(
-      "w-full h-8.5 px-3 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-[2px] placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
+      "w-full h-8.5 px-3 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-lg placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
       className
     )}
     {...props}
@@ -118,7 +118,7 @@ export const Textarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement
 }) => (
   <textarea
     className={cn(
-      "w-full px-3 py-2 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-[2px] placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors resize-y",
+      "w-full px-3 py-2 text-xs bg-[var(--surface-solid)]/80 text-[var(--text)] border border-[var(--border)] rounded-lg placeholder:text-[var(--text-muted)]/80 focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors resize-y",
       className
     )}
     {...props}
@@ -132,7 +132,7 @@ export const Select: React.FC<React.SelectHTMLAttributes<HTMLSelectElement>> = (
 }) => (
   <select
     className={cn(
-      "w-full h-8.5 px-2.5 text-xs bg-[var(--surface-solid)] text-[var(--text)] border border-[var(--border)] rounded-[2px] focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
+      "w-full h-8.5 px-2.5 text-xs bg-[var(--surface-solid)] text-[var(--text)] border border-[var(--border)] rounded-lg focus:outline-none focus:border-[var(--primary)] focus:ring-1 focus:ring-[var(--primary)]/40 transition-colors",
       className
     )}
     {...props}

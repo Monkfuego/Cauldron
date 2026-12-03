@@ -31,7 +31,6 @@ import {
   Save,
   Send,
   Smartphone,
-  Sparkles,
   Square,
   Tablet,
   Terminal,
@@ -39,12 +38,15 @@ import {
   X,
 } from "lucide-react";
 import { WizardRichMessage } from "@/features/architect/WizardRichMessage";
+import { ModelFallbackPrompt, type PendingModelFallbackState } from "@/components/ui/ModelFallbackPrompt";
 import { api } from "@/services/api";
 import {
   buildFileTree,
   CODE_STUDIO_MODEL_OPTIONS,
   type CodeStudioPlanResponse,
   type FileTreeNode as ExplorerTreeNode,
+  isModelUnavailableError,
+  pickFallbackModel,
 } from "@/services/coding/codeStudioHelper";
 import {
   runFrontendStudioAgentTurn,
@@ -178,6 +180,7 @@ export const FrontendStudioPage: React.FC = () => {
   const [latestPlan, setLatestPlan] = useState<CodeStudioPlanResponse | null>(null);
   const [applying, setApplying] = useState(false);
   const [startingServer, setStartingServer] = useState(false);
+  const [pendingModelFallback, setPendingModelFallback] = useState<PendingModelFallbackState | null>(null);
 
   const generationIdRef = useRef(0);
   const autoFixAttemptsRef = useRef(0);
@@ -244,6 +247,8 @@ export const FrontendStudioPage: React.FC = () => {
     if (!selectedProject?.folder_path) {
       setFiles([]);
       setWorkspaceSourceMap({});
+      setPreviewHtml(DEFAULT_PREVIEW_HTML);
+      setPreviewError(null);
       return;
     }
     try {
@@ -970,18 +975,31 @@ export const FrontendStudioPage: React.FC = () => {
       setSelectedElement(null);
     } catch (err) {
       if (reqId !== generationIdRef.current) return;
+      const errStr = String(err);
+      const isModelIssue = isModelUnavailableError(errStr);
+      const fallback = pickFallbackModel(availableModels, activeModel, configuredProviders);
+      if (isModelIssue) {
+        setPendingModelFallback({
+          requestedModel: activeModel,
+          fallbackModel: fallback,
+          userPrompt: trimmed,
+          step: fallback ? "ask" : "setup",
+        });
+      }
       setTurns((prev) => [
         ...prev,
         {
           id: crypto.randomUUID(),
           role: "assistant",
-          text: `Error: ${String(err)}`,
+          text: isModelIssue
+            ? `${activeModel.label} is unavailable right now (${errStr.slice(0, 120)}). Choose below whether you need this model or want to answer with ${fallback?.label ?? "an available model"}.`
+            : `Error: ${errStr}`,
           modelLabel: activeModel.label,
           isError: true,
           retryPrompt: trimmed,
         },
       ]);
-      addToast({ type: "error", title: "Frontend generation failed", description: String(err) });
+      addToast({ type: "error", title: "Frontend generation failed", description: errStr.slice(0, 140) });
     } finally {
       if (reqId === generationIdRef.current) {
         setGenerating(false);
@@ -1246,12 +1264,12 @@ export const FrontendStudioPage: React.FC = () => {
 
       {/* Main Split: Left Clever Design Agent + Right Live Browser Renderer */}
       <div className="flex-1 min-h-0 flex flex-col lg:flex-row gap-2 overflow-hidden">
-        {/* LEFT: AI Design & Code Agent */}
-        <div className="w-full lg:w-[360px] shrink-0 rounded-[6px] glass-panel border border-[var(--border)] flex flex-col min-h-[240px] lg:min-h-0 overflow-hidden">
+        {/* LEFT: Blue Wizard Design & Code Agent */}
+        <div className="w-full lg:w-[360px] shrink-0 rounded-xl glass-panel flex flex-col min-h-[240px] lg:min-h-0 overflow-hidden">
           <div className="px-3 py-2 border-b border-[var(--border)] flex items-center justify-between bg-[var(--surface)] shrink-0">
             <div className="flex items-center gap-1.5">
-              <Sparkles className="w-3.5 h-3.5 text-[var(--primary)]" />
-              <span className="text-[11px] font-semibold">Frontend Architect Agent</span>
+              <img src="/blue-wizard-logo.png" alt="Blue Wizard" className="w-4 h-4 object-contain" />
+              <span className="text-[11px] font-semibold">Blue Wizard · Frontend Studio</span>
             </div>
             <div className="flex items-center gap-1.5">
               {!activeModel && (
@@ -1389,6 +1407,26 @@ export const FrontendStudioPage: React.FC = () => {
                   )}
                 </div>
               ),
+            )}
+
+            {pendingModelFallback && (
+              <ModelFallbackPrompt
+                state={pendingModelFallback}
+                onYesNeedModel={() =>
+                  setPendingModelFallback((prev) => (prev ? { ...prev, step: "setup" } : null))
+                }
+                onNoUseFallback={() => {
+                  const fb = pendingModelFallback.fallbackModel;
+                  const retryText = pendingModelFallback.userPrompt;
+                  setPendingModelFallback(null);
+                  if (fb) {
+                    setSelectedModelId(fb.id);
+                    setTimeout(() => void handleGenerate(retryText), 50);
+                  }
+                }}
+                onOpenSettings={() => navigate("settings")}
+                onDismiss={() => setPendingModelFallback(null)}
+              />
             )}
 
             {agentTraces.length > 0 && (
@@ -1700,7 +1738,7 @@ export const FrontendStudioPage: React.FC = () => {
                     );
                   }}
                   className="px-2 py-0.5 rounded border border-rose-500/40 bg-rose-500/15 text-[10px] font-medium text-rose-500 dark:text-rose-300 hover:bg-rose-500/25 cursor-pointer disabled:opacity-50"
-                  title="Send preview error to Frontend Architect Agent to debug and fix automatically"
+                  title="Send preview error to Blue Wizard to debug and fix automatically"
                 >
                   Auto-Fix Preview Error
                 </button>

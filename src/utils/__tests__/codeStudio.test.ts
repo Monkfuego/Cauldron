@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFileTree, parseCodeStudioAiResponse } from "@/services/coding/codeStudioHelper";
+import { buildFileTree, isModelUnavailableError, parseCodeStudioAiResponse } from "@/services/coding/codeStudioHelper";
 
 describe("codeStudioHelper", () => {
   it("parses fenced JSON AI coding responses cleanly", () => {
@@ -39,5 +39,12 @@ describe("codeStudioHelper", () => {
       "F:README.md",
     ]);
     expect(tree[1].children.map((c) => c.name)).toEqual(["agent.py", "main.py"]);
+  });
+
+  it("handles conversational chat replies without robotic steps and detects 410 Gone model errors", () => {
+    const chatRes = parseCodeStudioAiResponse('{"intent":"chat","reply":"Hey! Ready to help with MedSupply.","steps":["ignore"],"files":[]}');
+    expect(chatRes.plan_summary).toBe("Hey! Ready to help with MedSupply.");
+    expect(chatRes.steps).toEqual([]);
+    expect(isModelUnavailableError('AI provider error (410 Gone): no longer available')).toBe(true);
   });
 });

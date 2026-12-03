@@ -705,6 +705,10 @@ pub fn run_hosting_command(
     action: String,
 ) -> Result<CloudActionOutput, String> {
     let (bin, args): (&str, Vec<&str>) = match (provider.as_str(), action.as_str()) {
+        ("aws", "whoami") => ("aws", vec!["sts", "get-caller-identity", "--output", "json"]),
+        ("aws", "s3_ls") => ("aws", vec!["s3", "ls"]),
+        ("aws", "ecs_ls") => ("aws", vec!["ecs", "list-clusters", "--output", "json"]),
+        ("aws", "sam_deploy") => ("sam", vec!["deploy", "--no-confirm-changeset"]),
         ("vercel", "whoami") => ("vercel", vec!["whoami"]),
         ("vercel", "ls") => ("vercel", vec!["ls"]),
         ("vercel", "env_ls") => ("vercel", vec!["env", "ls"]),

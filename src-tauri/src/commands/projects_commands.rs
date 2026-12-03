@@ -172,6 +172,24 @@ pub fn create_project(
     input: CreateProjectInput,
 ) -> Result<Project, String> {
     let conn = state.conn.lock().map_err(|e| e.to_string())?;
+    let trimmed_name = input.name.trim();
+    if let Ok(existing_id) = conn.query_row(
+        "SELECT id FROM projects WHERE LOWER(TRIM(name)) = LOWER(TRIM(?1))
+         ORDER BY CASE WHEN TRIM(COALESCE(folder_path, '')) != '' THEN 0 ELSE 1 END, updated_at DESC
+         LIMIT 1",
+        params![trimmed_name],
+        |row| row.get::<_, String>(0),
+    ) {
+        if !input.description.trim().is_empty() {
+            let _ = conn.execute(
+                "UPDATE projects SET description = ?1, updated_at = datetime('now') WHERE id = ?2 AND TRIM(COALESCE(description, '')) = ''",
+                params![input.description, existing_id],
+            );
+        }
+        drop(conn);
+        return get_project(state, existing_id);
+    }
+
     let id = uuid::Uuid::new_v4().to_string();
     let status = input.status.unwrap_or_else(|| "Discovery".to_string());
     let priority = input.priority.unwrap_or_else(|| "Medium".to_string());

@@ -9,6 +9,38 @@ export interface CodeStudioModelOption {
 
 export const CODE_STUDIO_MODEL_OPTIONS: CodeStudioModelOption[] = [
   {
+    id: "nvidia-nemotron-super-49b",
+    label: "NVIDIA Nemotron 70B Instruct",
+    provider: "openai_compatible",
+    model: "nvidia/llama-3.1-nemotron-70b-instruct",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    tag: "Primary · Recommended",
+  },
+  {
+    id: "nvidia-llama-33-70b",
+    label: "Llama 3.3 70B (NVIDIA NIM)",
+    provider: "openai_compatible",
+    model: "meta/llama-3.3-70b-instruct",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    tag: "Fast · General",
+  },
+  {
+    id: "nvidia-qwen-25-coder-32b",
+    label: "Qwen 2.5 Coder 32B",
+    provider: "openai_compatible",
+    model: "qwen/qwen2.5-coder-32b-instruct",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    tag: "Trading & Code",
+  },
+  {
+    id: "nvidia-deepseek-r1",
+    label: "DeepSeek R1",
+    provider: "openai_compatible",
+    model: "deepseek-ai/deepseek-r1",
+    baseUrl: "https://integrate.api.nvidia.com/v1",
+    tag: "Math & Reasoning",
+  },
+  {
     id: "gemini-4-hydrogen",
     label: "Gemini 4 Hydrogen",
     provider: "gemini",
@@ -41,20 +73,20 @@ export const CODE_STUDIO_MODEL_OPTIONS: CodeStudioModelOption[] = [
     tag: "Fast",
   },
   {
-    id: "gemini-2-5-flash",
-    label: "Gemini 2.5 Flash",
-    provider: "gemini",
-    model: "gemini-2.5-flash",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    tag: "1M Ctx",
-  },
-  {
     id: "gemini-2-5-pro",
     label: "Gemini 2.5 Pro",
     provider: "gemini",
     model: "gemini-2.5-pro",
     baseUrl: "https://generativelanguage.googleapis.com/v1beta",
     tag: "2M Ctx",
+  },
+  {
+    id: "gemini-2-5-flash",
+    label: "Gemini 2.5 Flash",
+    provider: "gemini",
+    model: "gemini-2.5-flash",
+    baseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    tag: "1M Ctx",
   },
   {
     id: "claude-opus-5-5",
@@ -81,6 +113,14 @@ export const CODE_STUDIO_MODEL_OPTIONS: CodeStudioModelOption[] = [
     tag: "Fast",
   },
   {
+    id: "claude-sonnet-4-5",
+    label: "Claude Sonnet 4.5",
+    provider: "anthropic",
+    model: "claude-sonnet-4-5",
+    baseUrl: "https://api.anthropic.com/v1",
+    tag: "Coding",
+  },
+  {
     id: "gpt-6-2-astra",
     label: "GPT-6.2 Astra",
     provider: "openai",
@@ -105,12 +145,20 @@ export const CODE_STUDIO_MODEL_OPTIONS: CodeStudioModelOption[] = [
     tag: "Fast",
   },
   {
+    id: "gpt-4o",
+    label: "GPT-4o",
+    provider: "openai",
+    model: "gpt-4o",
+    baseUrl: "https://api.openai.com/v1",
+    tag: "Balanced",
+  },
+  {
     id: "ollama-qwen",
-    label: "Qwen 2.5 Coder (Local Ollama)",
+    label: "Qwen 2.5 Coder 14B",
     provider: "openai_compatible",
     model: "qwen2.5-coder:14b",
     baseUrl: "http://localhost:11434/v1",
-    tag: "Local",
+    tag: "Local Ollama",
   },
 ];
 
@@ -150,6 +198,38 @@ export const CODE_STUDIO_STARTER_PROMPTS = [
   },
 ];
 
+export function isNonChatModel(modelId: string): boolean {
+  return /(-tts\b|\btts\b|imagen|veo-|embedding|text-embedding|whisper|moderation|dall-e|audio|speech|transcribe|realtime|robotics|computer-use)/i.test(
+    modelId,
+  );
+}
+
+export function isModelUnavailableError(err: unknown): boolean {
+  return /401|403|404|410|429|gone|deprecated|no longer available|not found|not supported|api key|credential|unauthorized|rate.?limit|quota|unavailable|model_not_found|does not exist/i.test(
+    String(err),
+  );
+}
+
+export function pickFallbackModel(
+  availableModels: CodeStudioModelOption[],
+  activeModel: CodeStudioModelOption | null,
+  configuredProviders: string[],
+): CodeStudioModelOption | null {
+  const chatCandidates = availableModels.filter((m) => !isNonChatModel(m.model));
+  if (!activeModel) return chatCandidates[0] ?? null;
+  const others = chatCandidates.filter((m) => m.id !== activeModel.id && m.model !== activeModel.model);
+  return (
+    others.find(
+      (m) =>
+        configuredProviders.includes(m.provider) &&
+        /gemini-2\.5-flash|gemini-2\.5-pro|nemotron|llama-3\.3|qwen|deepseek|claude|gpt-4o/i.test(m.model),
+    ) ??
+    others.find((m) => configuredProviders.includes(m.provider)) ??
+    others[0] ??
+    null
+  );
+}
+
 export function parseCodeStudioAiResponse(raw: string): CodeStudioPlanResponse {
   const cleaned = raw
     .trim()
@@ -157,7 +237,18 @@ export function parseCodeStudioAiResponse(raw: string): CodeStudioPlanResponse {
     .replace(/\s*```$/i, "")
     .trim();
 
-  const parsed = JSON.parse(cleaned) as Partial<CodeStudioPlanResponse>;
+  let parsed: Partial<CodeStudioPlanResponse> & { intent?: string; reply?: string };
+  try {
+    parsed = JSON.parse(cleaned) as Partial<CodeStudioPlanResponse> & { intent?: string; reply?: string };
+  } catch {
+    // Conversational fallback if the model answered directly in markdown/prose
+    return {
+      plan_summary: raw.trim() || "Done.",
+      steps: [],
+      files: [],
+    };
+  }
+
   const rawFiles: GeneratedCodeFile[] = Array.isArray(parsed.files)
     ? parsed.files
         .filter((f) => f && typeof f.relative_path === "string" && typeof f.content === "string")
@@ -174,9 +265,17 @@ export function parseCodeStudioAiResponse(raw: string): CodeStudioPlanResponse {
   }
   const files = Array.from(fileMap.values());
 
+  const isChatReply = parsed.intent === "chat" || (typeof parsed.reply === "string" && files.length === 0);
+  const summaryText =
+    typeof parsed.reply === "string" && parsed.reply.trim()
+      ? parsed.reply.trim()
+      : typeof parsed.plan_summary === "string"
+        ? parsed.plan_summary
+        : "Generated implementation plan.";
+
   return {
-    plan_summary: typeof parsed.plan_summary === "string" ? parsed.plan_summary : "Generated implementation plan.",
-    steps: Array.isArray(parsed.steps) ? parsed.steps.map(String) : [],
+    plan_summary: summaryText,
+    steps: isChatReply ? [] : Array.isArray(parsed.steps) ? parsed.steps.map(String) : [],
     files,
     run_command: typeof parsed.run_command === "string" ? parsed.run_command : undefined,
   };
