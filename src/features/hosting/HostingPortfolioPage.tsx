@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api } from "@/services/api";
+import { generateSeoGeoPack } from "@/services/hosting/seoGeoGenerator";
 import { useAppStore } from "@/stores/useAppStore";
 import type { PortfolioItem, Project } from "@/types";
 import { Badge, Button, Card, Input, Modal, Select, Textarea } from "@/components/ui/Primitives";
@@ -180,6 +181,24 @@ Outputs:
       false,
     );
     addToast({ type: "success", title: "Generated infra/aws-sam-template.yaml" });
+  };
+
+  const handleWriteSeoGeoPack = async () => {
+    if (!selectedProject?.folder_path) {
+      addToast({ type: "warning", title: "Select a project with a local folder first" });
+      return;
+    }
+    const files = generateSeoGeoPack({
+      projectName: selectedProject.name,
+      description: selectedProject.description || "",
+      siteUrl: profile.portfolio_live_url || "https://example.com",
+    });
+    await api.writeProjectFilesBatch(selectedProject.folder_path, files, false);
+    addToast({
+      type: "success",
+      title: "Generated SEO & AI SEO (GEO) Pack",
+      description: "Wrote public/llms.txt, robots.txt, sitemap.xml, seo-schema.json, and seo/meta-head-snippet.html.",
+    });
   };
 
   const handleSaveProfile = async () => {
@@ -378,6 +397,16 @@ Outputs:
                   </Button>
                   <Button
                     size="sm"
+                    variant="outline"
+                    onClick={handleWriteSeoGeoPack}
+                    disabled={!selectedProject?.folder_path}
+                    title="Generate llms.txt, robots.txt (AI bots), sitemap.xml, FAQ/App JSON-LD, and meta tags"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Generate SEO &amp; AI SEO Pack
+                  </Button>
+                  <Button
+                    size="sm"
                     disabled={runningCmd || !selectedProject?.folder_path}
                     onClick={() =>
                       openConfirm({
@@ -402,6 +431,16 @@ Outputs:
                   </Button>
                   <Button size="sm" variant="secondary" disabled={runningCmd || !selectedProject?.folder_path} onClick={() => runHosting("vercel", "ls", selectedProject?.folder_path || "")}>
                     vercel ls
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={handleWriteSeoGeoPack}
+                    disabled={!selectedProject?.folder_path}
+                    title="Generate llms.txt, robots.txt (AI bots), sitemap.xml, FAQ/App JSON-LD, and meta tags"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Generate SEO &amp; AI SEO Pack
                   </Button>
                   <Button
                     size="sm"

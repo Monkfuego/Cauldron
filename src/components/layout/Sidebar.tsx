@@ -28,7 +28,6 @@ import {
 import { useAppStore } from "@/stores/useAppStore";
 import type { AppRoute } from "@/types";
 import { cn } from "@/components/ui/Primitives";
-import { BrandLogo } from "@/components/ui/BrandLogo";
 
 interface NavItem {
   id: AppRoute;
@@ -54,7 +53,7 @@ const NAV_SECTIONS: { title: string; items: NavItem[] }[] = [
         ),
       },
       { id: "code_studio", label: "Code Studio", icon: <Code2 className="w-3.5 h-3.5" strokeWidth={1.75} /> },
-      { id: "frontend_studio", label: "Frontend Studio", icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} />, badge: "NEW" },
+      { id: "frontend_studio", label: "Frontend Studio", icon: <Layers className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "projects", label: "Projects", icon: <Briefcase className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "playbooks", label: "Playbooks", icon: <BookOpen className="w-3.5 h-3.5" strokeWidth={1.75} /> },
       { id: "forms", label: "Intake Forms", icon: <ClipboardList className="w-3.5 h-3.5" strokeWidth={1.75} /> },
@@ -102,29 +101,24 @@ export const Sidebar: React.FC = () => {
   return (
     <aside
       className={cn(
-        "h-screen glass-panel border-r border-[var(--border)] flex flex-col shrink-0 transition-all duration-150 select-none",
+        "h-full bg-[var(--surface)] border-r border-[var(--border)] flex flex-col shrink-0 transition-all duration-150 select-none",
         sidebarCollapsed ? "w-14" : "w-56"
       )}
     >
-      {/* Brand (draggable window header) */}
-      <div
-        data-tauri-drag-region
-        className="h-12 px-3 flex items-center justify-between border-b border-[var(--border)] shrink-0"
-      >
+      {/* Navigation Header */}
+      <div className="h-9 px-3 flex items-center justify-between border-b border-[var(--border)] shrink-0">
         {!sidebarCollapsed && (
-          <div className="flex items-center gap-2.5 min-w-0">
-            <BrandLogo className="w-8 h-8 shrink-0" />
-            <div className="truncate">
-              <div className="text-[15px] font-bold tracking-tight text-[var(--text)] leading-tight">
-                Cauldron
-              </div>
-            </div>
-          </div>
+          <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+            Services
+          </span>
         )}
         <button
           onClick={() => setSidebarCollapsed(!sidebarCollapsed)}
           title={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"}
-          className="p-1.5 rounded-md text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] cursor-pointer mx-auto transition-colors"
+          className={cn(
+            "p-1 rounded-md text-[var(--text-muted)] hover:text-[var(--text)] hover:bg-[var(--surface-elevated)] cursor-pointer transition-colors",
+            sidebarCollapsed && "mx-auto"
+          )}
         >
           {sidebarCollapsed ? <ChevronRight className="w-3.5 h-3.5" /> : <ChevronLeft className="w-3.5 h-3.5" />}
         </button>

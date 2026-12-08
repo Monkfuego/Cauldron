@@ -6,6 +6,7 @@ import { setLiveExchangeRates } from "@/utils/format";
 import { defaultSettings, useAppStore } from "@/stores/useAppStore";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
+import { AuthGate } from "@/components/auth/AuthGate";
 import { CommandPalette } from "@/components/layout/CommandPalette";
 import { ConfirmDialog, ToastContainer } from "@/components/ui/Primitives";
 import { ErrorBoundary } from "@/components/ui/ErrorBoundary";
@@ -253,33 +254,35 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      <Sidebar />
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+    <AuthGate>
+      <div className="flex flex-col h-screen w-screen overflow-hidden bg-[var(--bg)] text-[var(--text)]">
         <TopBar activeProjectName={activeProjectName} />
-        <main className="flex-1 overflow-y-auto">
-          {visitedRoutes.map((visited) => {
-            const isActive = visited === route;
-            return (
-              <div
-                key={visited}
-                className={isActive ? "h-full w-full" : "hidden"}
-                aria-hidden={!isActive}
-              >
-                <ErrorBoundary key={visited}>
-                  <Suspense fallback={<PageLoadingFallback />}>
-                    {renderRouteComponent(visited)}
-                  </Suspense>
-                </ErrorBoundary>
-              </div>
-            );
-          })}
-        </main>
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          <Sidebar />
+          <main className="flex-1 overflow-y-auto">
+            {visitedRoutes.map((visited) => {
+              const isActive = visited === route;
+              return (
+                <div
+                  key={visited}
+                  className={isActive ? "h-full w-full" : "hidden"}
+                  aria-hidden={!isActive}
+                >
+                  <ErrorBoundary key={visited}>
+                    <Suspense fallback={<PageLoadingFallback />}>
+                      {renderRouteComponent(visited)}
+                    </Suspense>
+                  </ErrorBoundary>
+                </div>
+              );
+            })}
+          </main>
+        </div>
+        <CommandPalette />
+        <ConfirmDialog />
+        <ToastContainer />
       </div>
-      <CommandPalette />
-      <ConfirmDialog />
-      <ToastContainer />
-    </div>
+    </AuthGate>
   );
 };
 

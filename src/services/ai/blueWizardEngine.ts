@@ -1069,6 +1069,7 @@ Creativity, Variety & Rich Visualizations (NEVER repeat the same boilerplate lay
 - Use fenced mermaid blocks (language=mermaid) for architecture, sequences, state machines, mindmaps, timelines, or ERDs.
 - Use fenced html or svg blocks ONLY when building custom UI widgets or bespoke vector illustrations.
 - Use Cauldron deep links ([Open Code Studio](cauldron://code_studio), etc.) ONLY when the user actually needs to open that module next, not as filler on every bullet.
+- SEO & AI SEO (GEO) by Default: Whenever building a web app, landing page, or SaaS site, automatically include semantic HTML (<main>, <article>, <section>, clear <h1>-<h3>), <title>, <meta name="description">, OpenGraph/Twitter tags, <link rel="canonical">, JSON-LD structured data (SoftwareApplication / FAQPage for Google Knowledge Panels, People Also Ask, and AI Overviews), plus public/llms.txt, public/robots.txt (allowing Googlebot, OAI-SearchBot, GPTBot, PerplexityBot, ClaudeBot), and public/sitemap.xml.
 At each step, return ONLY valid JSON in ONE of these FOUR shapes:
 1. Call a tool to gather fresh live data or execute an action:
    { "action": "tool_call", "tool": "list_project_files", "args": {}, "thought": "inspect workspace first" }

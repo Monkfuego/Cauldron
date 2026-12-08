@@ -74,7 +74,7 @@
   }
 }
 
-/* Minimalistic matte surface panels (borderless sections like Blue Wizard) */
+/* Minimalistic matte surface panels */
 .glass-panel {
   background: var(--surface);
   border-color: transparent !important;
